@@ -1,0 +1,63 @@
+name: Autonomous sports forecasting
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'engine/**'
+      - 'site/**'
+      - 'tests/**'
+      - '.github/workflows/autonomous.yml'
+  schedule:
+    - cron: '17 5,11,17,23 * * *'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: matchmetric-pipeline
+  cancel-in-progress: false
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify model and settlement
+        run: python -m unittest discover -s tests -v
+      - name: Retrieve fixtures, learn, forecast, and settle
+        env:
+          ENABLE_LLM: ${{ vars.ENABLE_LLM }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python -m engine.run
+      - name: Archive forecast ledger and state
+        run: |
+          git config user.name "matchmetric[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/ site/data/dashboard.json
+          if ! git diff --cached --quiet; then
+            git commit -m "data: autonomous forecast and settlement update"
+            git push origin HEAD:main
+          fi
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: forecast
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
