@@ -1,7 +1,7 @@
 """Public scoreboard adapter. Unsupported/missing values remain unavailable."""
 import concurrent.futures as cf
 import datetime as dt
-import json,re,time,urllib.request,urllib.parse,urllib.error
+import gzip,json,re,time,urllib.request,urllib.parse,urllib.error
 from zoneinfo import ZoneInfo
 from .model import event_key,valid
 
@@ -39,7 +39,11 @@ def request(url,headers=None):
         except (OSError,ValueError,urllib.error.HTTPError) as ex:
             old=ex
             if isinstance(ex,urllib.error.HTTPError) and ex.code in (400,401,403,404,429):
-                detail=ex.read(350).decode("utf-8","replace").replace("\n"," ")
+                data=ex.read(4096)
+                if data.startswith(b"\x1f\x8b"):
+                    try:data=gzip.decompress(data)
+                    except (OSError,EOFError):data=b"Compressed error response"
+                detail=" ".join(data.decode("utf-8","replace").split())
                 old=RuntimeError(f"HTTP {ex.code}: {detail[:180]}")
                 break
             if attempt==0:time.sleep(.7)
@@ -118,70 +122,89 @@ def get_news(league):
         if title and link and link.startswith("https://") and published:
             articles.append({"headline":str(title)[:200],"url":link,"published":published,"source":"ESPN news"})
     return articles
-def gather(history, today, bootstrap_days=84):
-    """Use bounded date windows. Refresh last four days and tomorrow; cache finals only."""
+def gather(history, today, queried=None):
+    """Single-day scoreboard calls; cached older dates and bounded catch-up.
+    Separate current slate retrieval from historical collection: historical date ranges
+    are not universally supported. No bypass of access restrictions.
+    """
+    queried=queried or {}
     saved={event_key(e):e for e in history if valid(e)}
-    league_counts={l[2]:sum(e["league"]==l[2] for e in saved.values()) for l in LEAGUES}
-    jobs=[]
-    # Verify a minimal endpoint for each sport before sending many historical requests.
-    groups={}
-    for l in LEAGUES:groups.setdefault(l[0],l)
-    provider_errors={}
-    with cf.ThreadPoolExecutor(max_workers=4) as pool:
-        probes={pool.submit(scoreboard,l,today,today):s for s,l in groups.items()}
-        for f in cf.as_completed(probes):
-            s=probes[f]
-            try:
-                f.result()
-                print("ESPN minimal request OK:",s,flush=True)
-            except Exception as ex:
-                provider_errors[s]=str(ex)[:220]
-                print("ESPN minimal request failed:",s,provider_errors[s],flush=True)
-    for league in LEAGUES:
-        if league[0] in provider_errors:continue
-        # A league with no games in the recent window may be in off-season; bootstrap only once per state.
-        coverage=bootstrap_days if not history else 4
-        if league_counts[league[2]]<20 and dt.date.today().day==1:coverage=bootstrap_days
-        start=today-dt.timedelta(days=coverage)
-        step=7 if "college" in league[2] else 14
-        while start<=today+dt.timedelta(days=1):
-            end=min(start+dt.timedelta(days=step-1),today+dt.timedelta(days=1))
-            jobs.append((league,start,end))
-            start=end+dt.timedelta(days=1)
     events={};stats={l[2]:{"name":l[3],"sport":l[0],"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False} for l in LEAGUES}
-    for l in LEAGUES:
-        if l[0] in provider_errors:
-            stats[l[2]]["errors"]=1;stats[l[2]]["last_error"]=provider_errors[l[0]]
-    with cf.ThreadPoolExecutor(max_workers=4) as pool:
-        future={pool.submit(scoreboard,*j):j for j in jobs}
-        for f in cf.as_completed(future):
-            league,s,e=future[f]; row=stats[league[2]]
-            try:
-                result,url,count=f.result()
-                row["ok"]+=1; row["events"]+=len(result)
-                if s<=today<=e:row["today_ok"]=True
-                if count>=100 and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
-                for match in result:events[event_key(match)]=match
-            except Exception as ex:
-                row["errors"]+=1; row["last_error"]=str(ex)[:180]
-                # Date-window errors do not imply the single-day endpoint is unavailable.
-                if s<=today<=e and s!=e:
-                    try:
-                        fallback,url,count=scoreboard(league,today,today)
-                        row["ok"]+=1;row["today_ok"]=True;row["events"]+=len(fallback)
-                        for match in fallback:events[event_key(match)]=match
-                    except Exception as ex2:row["last_error"]=str(ex2)[:180]
-    # OpenLigaDB is the canonical provider for German leagues to avoid duplicates.
+    blocked=set()
+    yesterday=today-dt.timedelta(days=1)
+    def collect(jobs):
+        with cf.ThreadPoolExecutor(max_workers=3) as pool:
+            future={pool.submit(scoreboard,l,d,d):(l,d) for l,d in jobs}
+            for f in cf.as_completed(future):
+                league,d=future[f];row=stats[league[2]]
+                try:
+                    result,url,count=f.result()
+                    row["ok"]+=1;row["events"]+=len(result)
+                    if d==today:row["today_ok"]=True
+                    if count>=100 and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
+                    if d<yesterday:queried[league[2]+":"+d.isoformat()]=True
+                    for match in result:events[event_key(match)]=match
+                except Exception as ex:
+                    row["errors"]+=1;row["last_error"]=str(ex)[:180]
+                    if "HTTP 403" in str(ex) or "HTTP 429" in str(ex) or "HTTP 401" in str(ex):blocked.add(league[2])
+    collect([(l,d) for l in LEAGUES for d in (today,yesterday)])
+    now=dt.datetime.now(UTC)
+    active={e["league"] for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>now and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today}
+
+    # Prefer independently published full-season league schedule when primary history is cold.
+    # Do not publish duplicate provider events for the same league.
+    for primary,code,label,sport,fun in [
+        ("nba","nba:league","NBA","basketball",fetch_nba),
+        ("nhl","nhl:league","NHL","hockey",fetch_nhl),
+    ]:
+        n=sum(e["league"]==primary for e in saved.values())
+        if n>=100 and stats[primary]["today_ok"]:continue
+        row={"name":label+" (league schedule)","sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+        stats[code]=row
+        try:
+            rows=fun(today,not any(e["league"]==code for e in saved.values()))
+            real=[e for e in rows if valid(e)]
+            row.update({"ok":1,"events":len(rows),"today_ok":True})
+            if len(real)>=30 or any(e["league"]==code for e in saved.values()):
+                events={k:v for k,v in events.items() if v["league"]!=primary}
+                active.discard(primary)
+                for match in rows:events[event_key(match)]=match
+            else:
+                row["last_error"]="League schedule returned insufficient historical finals; ESPN retained."
+        except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
+
+    # Use most recent missing days first for today's leagues. Cache older successfully
+    # queried days; avoid high-volume multi-day requests and do not retry access denials.
+    budget=210
+    jobs=[]
+    active_leagues=[l for l in LEAGUES if l[2] in active and l[2] not in blocked]
+    rest=[l for l in LEAGUES if l[2] not in active and l[2] not in blocked]
+    for age in range(2,57):
+        for l in active_leagues:
+            depth=56 if l[0] in ("football","american-football") else 28
+            if age>depth:continue
+            d=today-dt.timedelta(days=age)
+            if age>4 and queried.get(l[2]+":"+d.isoformat()):continue
+            if len(jobs)<budget:jobs.append((l,d))
+        if len(jobs)>=budget:break
+    for age in range(2,8):
+        for l in rest:
+            d=today-dt.timedelta(days=age)
+            if age>4 and queried.get(l[2]+":"+d.isoformat()):continue
+            if len(jobs)<budget:jobs.append((l,d))
+    # Small batches allow provider errors to stop subsequent calls.
+    for i in range(0,len(jobs),20):
+        collect([(l,d) for l,d in jobs[i:i+20] if l[2] not in blocked])
+        time.sleep(.25)
+
     for league in OPEN_LEAGUES:
-        sport,code,label=league; stats[code]={"name":label,"sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+        sport,code,label=league;stats[code]={"name":label,"sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
         try:
             rows=fetch_openliga(league,today)
             stats[code].update({"ok":1,"events":len(rows),"today_ok":True})
             for match in rows:events[event_key(match)]=match
         except Exception as ex:
             stats[code].update({"errors":1,"last_error":str(ex)[:180]})
-            print("OpenLigaDB error:",code,str(ex)[:180],flush=True)
-    # Independent provider fallbacks: only use them when the primary league did not report.
     for primary,code,label,zone in OPENFOOTBALL:
         if stats.get(primary,{}).get("today_ok"):continue
         row={"name":label+" (openfootball)","sport":"football","ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
@@ -191,33 +214,21 @@ def gather(history, today, bootstrap_days=84):
             row.update({"ok":1,"events":len(rows),"today_ok":True})
             for match in rows:events[event_key(match)]=match
         except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
-    fallback_functions=[("nba","nba:league","NBA","basketball",fetch_nba),
-                        ("nhl","nhl:league","NHL","hockey",fetch_nhl)]
-    for primary,code,label,sport,fun in fallback_functions:
-        if stats.get(primary,{}).get("today_ok"):continue
-        row={"name":label+" (league schedule)","sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
-        stats[code]=row
-        try:
-            rows=fun(today,not any(e["league"]==code for e in saved.values()))
-            row.update({"ok":1,"events":len(rows),"today_ok":True})
-            for match in rows:events[event_key(match)]=match
-        except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
     for k,e in events.items():
         if valid(e):saved[k]=e
-    # Keep one rolling year to retain useful H2H and bound storage. Exclude future-dated finals.
     cutoff=today-dt.timedelta(days=365)
     hist=sorted((e for e in saved.values() if cutoff.isoformat()<=e["start"][:10]<=today.isoformat()),key=lambda e:e["start"])
     current=dt.datetime.now(UTC)
     upcoming=[e for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>current and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today]
-    news={}
-    active={e["league"] for e in upcoming}
+    news={};active={e["league"] for e in upcoming}
     with cf.ThreadPoolExecutor(max_workers=3) as pool:
-        todo={pool.submit(get_news,l):l for l in LEAGUES if l[2] in active}
+        todo={pool.submit(get_news,l):l for l in LEAGUES if l[2] in active and l[2] not in blocked}
         for f in cf.as_completed(todo):
             l=todo[f]
             try:news[l[2]]=f.result()
             except Exception:news[l[2]]=[]
-    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news
+    queried={k:v for k,v in queried.items() if k[-10:]>=cutoff.isoformat()}
+    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news,queried
 def match_news(e,news):
     names=[str(e[s]).lower().strip() for s in ("home","away")]
     out=[]

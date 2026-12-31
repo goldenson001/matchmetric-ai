@@ -119,7 +119,8 @@ def main():
     history=read_gz(STATE/"history.json.gz",[])
     ledger=read_gz(STATE/"ledger.json.gz",{})
     parlays=read_gz(STATE/"parlays.json.gz",{})
-    hist,upcoming,coverage,news=gather(history,today)
+    queried=read_gz(STATE/"queried.json.gz",{})
+    hist,upcoming,coverage,news,queried=gather(history,today,queried)
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     models,reports=tune(hist)
     settle(ledger,hist)
@@ -153,9 +154,9 @@ def main():
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"historical_results":len(hist),"parlays":daily_parlays,
         "performance":stats,"validation":reports,"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
-        "status":"ready" if all(x["today_ok"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
+        "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
-    write_gz(STATE/"history.json.gz",hist);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)
+    write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",hist);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)
     write_json(PUBLIC/"dashboard.json",report)
     print("Published:",len(rows),"forecasts;",len(missing),"unavailable;",stats["events_settled"],"settled.")
 if __name__=="__main__":main()
