@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import lru_cache
 from .evidence import qualify
 from .identity import family, moment, signature
-from .tickets import compose
+from .tickets import compose, POLICIES
 
 # Each definition is a fixed, auditable binary event; no logically redundant
 # pairs such as BTTS yes + over 1.5, or contradictory combinations.
@@ -41,7 +41,7 @@ def refresh_evidence(row,report,now):
     """Attach separately timestamped historical evidence, never rewrite locked forecasts."""
     if row.get("settled") or row.get("inactive") or moment(now)>=moment(row["start"]):return
     def merge(old,new):
-        return {**old,**{k:new[k] for k in ("historical_confidence_bins","historical_source") if k in new}}
+        return {**{k:v for k,v in old.items() if k not in ("historical_confidence_bins","historical_source","historical_bin_sources")},**{k:new[k] for k in ("historical_confidence_bins","historical_source","historical_bin_sources") if k in new}}
     if row.get("model")==report.get("model") and row.get("calibration_power",1.0)==1.0:
         base=row.get("validation",{})
         extra=report.get("markets",{})
@@ -50,11 +50,9 @@ def refresh_evidence(row,report,now):
     if not b or b.get("model")!=report.get("model") or b.get("calibration_power",1.0)!=1.0:return
     for c in b["combinations"]:
         extra=report.get("builder_markets",{}).get(c["id"],{})
-        if "historical_confidence_bins" in extra:
-            c["eligibility_validation"]=merge(c.get("validation",{}),extra)
-            c["eligibility_assessed_at"]=now
-            c["qualification"]=qualify(c["eligibility_validation"],"yes",c["p"])
-        else:c["qualification"]=qualify(c.get("validation",{}),"yes",c["p"])
+        c["eligibility_validation"]=merge(c.get("validation",{}),extra)
+        c["eligibility_assessed_at"]=now
+        c["qualification"]=qualify(c["eligibility_validation"],"yes",c["p"])
 def matches(components,h,a):
     from .model import actual
     return all(actual({"id":c["market_id"],"line":c.get("line")},h,a)==c["outcome_id"] for c in components)
@@ -107,11 +105,21 @@ def candidates(rows,active_keys,now):
     return options
 
 def select_tickets(rows,day,ledger,active_keys,now):
-    return compose(candidates(rows,active_keys,now),day,ledger,"builder",[
-        ("conservative","Higher confidence builder",.65,1.001,2),("balanced","Balanced builder",.50,.65,2),("higher","Higher-risk builder",.35,.50,2)],now)
-def select_btts_win(rows,day,ledger,active_keys,now):
-    return compose([x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS],day,ledger,"btts_win",[
-        ("special","BTTS + win · experimental",.35,1.001,2)],now)
+    return compose(candidates(rows,active_keys,now),day,ledger,"builder",POLICIES["builder"],now)
+def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None):
+    """Live publication requires independent ticket-level evidence, not just
+    per-combination hit rates. None is reserved for retrospective replay."""
+    eligible=True
+    if policy_evidence is not None:
+        v=policy_evidence
+        eligible=v.get("n",0)>=30 and v.get("observed",0)>=v.get("mean_estimate",1)-.08
+    options=[x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS] if eligible else []
+    cards=compose(options,day,ledger,"btts_win",POLICIES["btts_win"],now)
+    if not eligible:
+        for card in cards:
+            if not card["legs"]:
+                card["reason"]="Experimental BTTS+win ticket policy has insufficient or underperforming whole-ticket validation. Individual match combinations remain visible."
+    return cards
 
 def combo_performance(rows):
     by=defaultdict(list)

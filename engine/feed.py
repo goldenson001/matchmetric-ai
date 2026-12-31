@@ -149,6 +149,12 @@ def merge_schedule(events, primary, rows):
         events[event_key(match)]=match
     return events
 
+def forecast_window(e,today,now):
+    """Evening run can freeze early next-day events that midnight might miss."""
+    start=moment(e["start"]).astimezone(TZ);local=now.astimezone(TZ)
+    return e["status"]=="scheduled" and start>local and (start.date()==today or
+        (local.hour>=18 and start.date()==today+dt.timedelta(days=1) and start.hour<1))
+
 def gather(history, today, queried=None):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
     Separate current slate retrieval from historical collection: historical date ranges
@@ -175,6 +181,8 @@ def gather(history, today, queried=None):
                     row["errors"]+=1;row["last_error"]=str(ex)[:180]
                     if "HTTP 403" in str(ex) or "HTTP 429" in str(ex) or "HTTP 401" in str(ex):blocked.add(league[2])
     collect([(l,d) for l in LEAGUES for d in (today,yesterday)])
+    if dt.datetime.now(TZ).hour>=18:
+        collect([(l,today+dt.timedelta(days=1)) for l in LEAGUES if l[2] not in blocked])
     now=dt.datetime.now(UTC)
     active={e["league"] for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>now and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today}
 
@@ -248,7 +256,7 @@ def gather(history, today, queried=None):
     cutoff=today-dt.timedelta(days=365)
     hist=sorted((e for e in saved.values() if cutoff.isoformat()<=e["start"][:10]<=today.isoformat() and moment(e["start"])<dt.datetime.now(UTC)),key=lambda e:e["start"])
     current=dt.datetime.now(UTC)
-    upcoming=[e for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>current and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today]
+    upcoming=[e for e in events.values() if forecast_window(e,today,current)]
     news={};active={family(e["league"]) for e in upcoming}
     with cf.ThreadPoolExecutor(max_workers=3) as pool:
         todo={pool.submit(get_news,l):l for l in LEAGUES if l[2] in active and l[2] not in blocked}

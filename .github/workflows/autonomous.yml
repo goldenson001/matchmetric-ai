@@ -10,7 +10,10 @@ on:
       - 'tests/**'
       - '.github/workflows/autonomous.yml'
   schedule:
-    - cron: '17 5,11,17,23 * * *'
+    - cron: '12 0 * * *'
+      timezone: Europe/Brussels
+    - cron: '17 6,12,18 * * *'
+      timezone: Europe/Brussels
 permissions:
   contents: read
 concurrency:
@@ -33,16 +36,19 @@ jobs:
       - name: Verify model and settlement
         run: python -m unittest discover -s tests -v
       - name: Bounded CC0 historical backfill and research validation
+        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
         continue-on-error: true
         run: |
           python -m engine.historical --limit 12
           python -m engine.research --all
       - name: Bounded multi-sport score research
+        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
         continue-on-error: true
         run: |
           python -m engine.multisport --limit 5
           python -m engine.multisport_research
       - name: Verify open odds and goal-timing research snapshots
+        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
         continue-on-error: true
         run: |
           python -m engine.open_research

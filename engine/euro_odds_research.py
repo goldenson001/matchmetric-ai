@@ -9,7 +9,7 @@ from .run import PUBLIC, read_json, write_json
 REPO="https://huggingface.co/datasets/minmaxxxer/european-soccer-database-2016-2026"
 REV="7eb7b9436e3594b5096b41a9eacaffcbc2fb0eb1"
 SHA="8ecc6eee4685b6af63c283f002364db8d45f5454bf0bce6a821f55e2b2154333"
-METHOD=2
+METHOD=3
 LEAGUES={"1":"bel.1","1729":"eng.1","4769":"fra.1","7809":"ol:bl1","10257":"ita.1",
          "13274":"ned.1","15722":"pol.1","17642":"por.1","19694":"sco.1","21518":"esp.1","24558":"sui.1"}
 def download():
@@ -73,9 +73,11 @@ def analyze(raw):
         reports[league]={"n":n,"test_last_date":max(e["start"][:10] for e in items if e["season"]=="2025/2026"),"development_n":len(dev[0]),"development_brier":[mean(v) for v in dev],"candidate":M.PARAMS[-1 if use_alt else 0]["name"],
                         **{k:mean([x[i] for x in test]) for i,k in enumerate(("balanced_brier","candidate_brier","market_brier","balanced_accuracy","candidate_accuracy","market_accuracy"))},
                         "combinations":{k:{"n":len(v),"brier":mean([(p-y)**2 for p,y in v]),"observed":mean([y for _,y in v]),"mean_probability":mean([p for p,_ in v]),"bins":summarize(rank[k])} for k,v in combo.items()}}
+    from .euro_ticket_research import replay
+    ticket_replay=replay(groups,reports)
     n=sum(v["n"] for v in reports.values())
     if not n:raise ValueError("no valid evaluation")
-    return {"source_rows":count,"excluded":excluded,"leagues":reports,"n":n,
+    return {"source_rows":count,"excluded":excluded,"leagues":reports,"n":n,"ticket_replay":ticket_replay,
             **{k:sum(v[k]*v["n"] for v in reports.values())/n for k in ("balanced_brier","candidate_brier","market_brier","balanced_accuracy","candidate_accuracy","market_accuracy")},
             "scope":"11 leagues, 2023/24 warm-up, 2024/25 development, 2025/26 held-forward test. Fixed balanced vs earlier-selected opponent-adjusted model, Bet365 no-vig closing moneyline benchmark. Exact UTC kickoff and six-hour score embargo. Closing capture time unavailable; never a pre-match input. Joint score outcomes are evaluated without any fake bookmaker combination odds. Aggregate derived statistics only."}
 def main(raw=None):

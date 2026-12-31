@@ -118,8 +118,8 @@ def performance(ledger,parlays):
     out["quoted_market_performance"]=archive.quoted_market_performance(ledger.values())
     out["forecasts_total"]=len(ledger);out["tickets_total"]=len(parlays)
     return out
-TIERS=[("conservative","Conservative",.85,1.001,2),("balanced","Balanced",.80,.85,3),("higher","Higher risk",.70,.80,3)]
-def make_parlays(rows,day,parlay_ledger,active_keys=None):
+TIERS=tickets.POLICIES["standard"]
+def standard_candidates(rows,active_keys=None):
     choices=[]
     for r in rows:
         if r.get("settled") or r.get("inactive") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
@@ -148,7 +148,9 @@ def make_parlays(rows,day,parlay_ledger,active_keys=None):
             if q:q={**q,"provider":quote["provider"],"observed_at":quote["observed_at"],"estimated_edge":round(o["p"]*q["decimal"]-1,4)}
             choices.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],"league":r["league_name"],"start":r["start"],
                             "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate})
-    return tickets.compose(choices,day,parlay_ledger,"standard",TIERS,now_iso())
+    return choices
+def make_parlays(rows,day,parlay_ledger,active_keys=None):
+    return tickets.compose(standard_candidates(rows,active_keys),day,parlay_ledger,"standard",TIERS,now_iso())
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -225,6 +227,11 @@ def main():
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
+    early_previews=sum(local_day(r)!=day for r in rows)
+    # Forecast early next-day events before midnight, but never mix their
+    # predictions or tickets into today's dashboard.
+    rows=[r for r in rows if local_day(r)==day]
+    missing=[r for r in missing if local_day(r)==day]
     rows.sort(key=lambda e:e["start"])
     # Explicit cancellation/postponement invalidates a research ticket, never
     # inferred from mere missing provider data.
@@ -239,11 +246,13 @@ def main():
                 p["status"]="void"
     daily_parlays=make_parlays(rows,day,parlays,active_keys)
     daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
-    daily_btts_win=builder.select_btts_win(rows,day,parlays,active_keys,now_iso())
+    euro=read_json(PUBLIC/"euro-odds-research.json",{})
+    special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
+    daily_btts_win=builder.select_btts_win(rows,day,parlays,active_keys,now_iso(),special_evidence)
     stats=performance(ledger,parlays)
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
+        "coverage":list(coverage.values()),"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)

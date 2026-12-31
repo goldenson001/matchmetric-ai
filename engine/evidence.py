@@ -13,7 +13,7 @@ def qualify(evidence,outcome,p):
     source="rolling_holdout"
     if v.get("n",0)<20:
         v=evidence.get("historical_confidence_bins",{}).get(key,{})
-        source=evidence.get("historical_source","historical_research")
+        source=evidence.get("historical_bin_sources",{}).get(key,evidence.get("historical_source","historical_research"))
     n=v.get("n",0); wins=v.get("wins",0)
     if type(n) is not int or type(wins) is not int or n<20 or not 0<=wins<=n:return None
     observed=wins/n; z=1.96;den=1+z*z/n

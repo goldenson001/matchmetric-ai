@@ -133,6 +133,7 @@ def football_markets(c, full=True, power=1.0):
         result.append(binary("dc_"+key,"Double chance · "+key,l,"Not "+l,v))
     for line in (.5,1.5,3.5,4.5,5.5):
         result.append(binary("total_"+str(line),f"Total goals {line}",f"Over {line}",f"Under {line}",prob(lambda h,a:h+a>line),line))
+    if full=="tickets":return result
     for side in ("home","away"):
         for line in (.5,1.5,2.5):
             result.append(binary(f"{side}_goals_{line}",f"{side.title()} goals {line}",f"Over {line}",f"Under {line}",prob(lambda h,a:(h if side=="home" else a)>line),line))
@@ -296,12 +297,26 @@ def tune(history,research=None,multisport=None,euro_odds=None):
                         slot["historical_source"]=("OpenFootball" if league in research else league.upper()+" historical score research")+" "+str(ext["test_season"])+" · "+params["name"]
         except (ValueError,TypeError,KeyError):pass
         alt=euro.get(league,{})
-        if alt.get("candidate")==params["name"]:
-            for k,v in alt.get("combinations",{}).items():
-                slot=report["builder_markets"].setdefault(k,{"n":0})
-                if "historical_confidence_bins" not in slot and v.get("n",0)>=100:
-                    slot["historical_confidence_bins"]=v["bins"]
-                    slot["historical_source"]="European Soccer Database 2025/26 · "+params["name"]
+        # Select evidence per exact outcome/bin by sample size, not observed win
+        # rate; never sum potentially overlapping sources. Prefer local rolling
+        # evidence in qualify() whenever it has the required sample.
+        external=alt.get("ticket_evidence",{}).get(params["name"],{})
+        if not external and alt.get("candidate")==params["name"]:
+            external={"builder_markets":alt.get("combinations",{})}
+        for kind in ("markets","builder_markets"):
+            for k,v in external.get(kind,{}).items():
+                if v.get("n",0)<100:continue
+                slot=report[kind].setdefault(k,{"n":0})
+                bins=dict(slot.get("historical_confidence_bins",{}))
+                sources={b:slot.get("historical_source","historical_research") for b in bins}
+                for b,value in v.get("bins",{}).items():
+                    if value.get("n",0)>bins.get(b,{}).get("n",0):
+                        bins[b]=value
+                        sources[b]="European Soccer Database 2025/26 · "+params["name"]
+                if bins:
+                    slot["historical_confidence_bins"]=bins
+                    slot["historical_bin_sources"]=sources
+                    slot.setdefault("historical_source","European Soccer Database 2025/26 · "+params["name"])
         models[league]=params;reports[league]=report
         for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report
     return models,reports
