@@ -115,6 +115,7 @@ def performance(ledger,parlays):
     out["ticket_breakdown"]=dict(ticket_stats)
     out["daily_portfolio"]=tickets.portfolio(parlays.values())
     out["builder_breakdown"]=builder.combo_performance(ledger.values())
+    out["quoted_market_performance"]=archive.quoted_market_performance(ledger.values())
     out["forecasts_total"]=len(ledger);out["tickets_total"]=len(parlays)
     return out
 TIERS=[("conservative","Conservative",.85,1.001,2),("balanced","Balanced",.80,.85,3),("higher","Higher risk",.70,.80,3)]
@@ -198,7 +199,9 @@ def main():
                         r["builder"]=builder.build_forecast(pr[0],power,reports.get(e["league"],{}),generated,params["name"],VERSION)
                 builder.extend_forecast(r,now_iso())
                 builder.refresh_evidence(r,reports.get(e["league"],{}),now_iso())
-                n=match_news(e,news);archive.record_quote(r,e.get("quote"));active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
+                n=match_news(e,news);archive.record_quote(r,e.get("quote"));
+                for q in e.get("market_quotes",[]):archive.record_quote(r,q)
+                active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
         if not pr:
@@ -212,6 +215,7 @@ def main():
         n=match_news(e,news);row={**e,"key":key,"fixture_key":event_key(e),"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
         if builder_record:row["builder"]=builder_record
         archive.record_quote(row,e.get("quote"))
+        for q in e.get("market_quotes",[]):archive.record_quote(row,q)
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
@@ -234,7 +238,7 @@ def main():
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
-        "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
+        "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
     write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)

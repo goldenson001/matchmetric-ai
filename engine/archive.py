@@ -63,6 +63,33 @@ def record_quote(row,quote):
         entry={k:quote[k] for k in ("provider","market","prices","observed_at","retrieved_at")}
         observations=row.setdefault("quote_observations",[])
         # Repeated retrieval of identical source update does not add a new observation.
-        if not any((o["provider"],o["observed_at"],o["prices"])==(entry["provider"],entry["observed_at"],entry["prices"]) for o in observations):
+        if not any((o["provider"],o["market"],o["observed_at"],o["prices"])==(entry["provider"],entry["market"],entry["observed_at"],entry["prices"]) for o in observations):
             observations.append(entry)
     except (KeyError,ValueError,TypeError):return
+
+def quoted_market_performance(rows):
+    """Compare frozen forecasts with one actual pre-start quote per market/event.
+    Quotes may arrive later than the forecast; this is not a same-time comparison.
+    No combination odds and no actual wager/ROI claims.
+    """
+    from .identity import moment
+    scores=defaultdict(list)
+    for row in rows:
+        if not row.get("settled") or row.get("superseded_by"):continue
+        for m in row.get("markets",[]):
+            y=m.get("actual");p={o["id"]:o["p"] for o in m["outcomes"]}
+            if y not in p:continue
+            candidates=[]
+            for q in row.get("quote_observations",[]):
+                try:
+                    if q["market"]!=m["id"] or set(q["prices"])!=set(p):continue
+                    if not moment(q["observed_at"])<=moment(q["retrieved_at"])<moment(row["start"]):continue
+                    inv={k:1/v["decimal"] for k,v in q["prices"].items()}
+                    if not all(0<x<1 for x in inv.values()):continue
+                    candidates.append((moment(q["retrieved_at"]),q["provider"],inv))
+                except (KeyError,ValueError,TypeError,ZeroDivisionError):continue
+            if not candidates:continue
+            _,_,inv=min(candidates,key=lambda x:(x[0],x[1]));mass=sum(inv.values());base={k:v/mass for k,v in inv.items()}
+            loss=lambda r:sum((v-int(k==y))**2 for k,v in r.items())/len(r)
+            scores[row["sport"]+":"+m["id"]].append((loss(p),loss(base),int(max(p,key=p.get)==y),int(max(base,key=base.get)==y)))
+    return {k:{"n":len(s),**{key:sum(x[i] for x in s)/len(s) for i,key in enumerate(("model_brier","market_brier","model_accuracy","market_accuracy"))}} for k,s in scores.items()}

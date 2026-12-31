@@ -1,4 +1,4 @@
-"""Optional free-tier moneyline supplement. Never creates same-game bundle odds."""
+"""Bounded free-tier odds supplement. Never creates same-game bundle odds."""
 import datetime as dt
 import json
 import os
@@ -17,16 +17,19 @@ SPORTS={"eng.1":"soccer_epl","eng.2":"soccer_efl_champ","esp.1":"soccer_spain_la
 MONTHLY_LIMIT=350
 RUN_LIMIT=3
 
-def quote_for(fixture,events,now):
-    clock=moment(now)
+def match_event(fixture,events):
     matching=[]
     for e in events:
         try:
             if normalize(e["home_team"])!=normalize(fixture["home"]) or normalize(e["away_team"])!=normalize(fixture["away"]):continue
             if abs((moment(e["commence_time"])-moment(fixture["start"])).total_seconds())<=900:matching.append(e)
         except (TypeError,KeyError,ValueError):continue
-    if len(matching)!=1:return None
-    for book in matching[0].get("bookmakers",[]):
+    return matching[0] if len(matching)==1 else None
+
+def quote_for(fixture,events,now):
+    clock=moment(now);matched=match_event(fixture,events)
+    if not matched:return None
+    for book in matched.get("bookmakers",[]):
         for m in book.get("markets",[]):
             if m.get("key")!="h2h":continue
             try:
@@ -56,6 +59,39 @@ def request_sport(sport,key):
         remaining=response.headers.get("x-requests-remaining")
         return data,int(remaining) if remaining is not None else None
 
+def request_markets(sport,event_id,key):
+    # Both markets cost at most two single-region credits. The event ID comes
+    # only from an exact matched provider fixture; no user-controlled URL.
+    url="https://api.the-odds-api.com/v4/sports/"+sport+"/events/"+urllib.parse.quote(event_id,safe="")+"/odds?"+urllib.parse.urlencode({"apiKey":key,"regions":"eu","markets":"btts,totals","oddsFormat":"decimal"})
+    with urllib.request.urlopen(url,timeout=15) as response:
+        raw=response.read(5_000_001)
+        if len(raw)>5_000_000:raise ValueError("response limit")
+        data=json.loads(raw);remaining=response.headers.get("x-requests-remaining")
+        if not isinstance(data,dict):raise ValueError("invalid event payload")
+        return data,int(remaining) if remaining is not None else None
+
+def market_quotes(fixture,event,now):
+    if not match_event(fixture,[event]) or moment(now)>=moment(fixture["start"]):return []
+    out={}
+    for book in event.get("bookmakers",[]):
+        for m in book.get("markets",[]):
+            try:
+                key=m["key"];mid={"btts":"btts","totals":"total_2.5"}.get(key)
+                if not mid or mid in out:continue
+                seen=m.get("last_update") or book["last_update"]
+                if not dt.timedelta(0)<=moment(now)-moment(seen)<=dt.timedelta(hours=2):continue
+                names={"yes":"yes","no":"no"} if key=="btts" else {"over":"yes","under":"no"}
+                prices={}
+                for x in m["outcomes"]:
+                    if key=="totals" and x.get("point")!=2.5:continue
+                    k=names.get(normalize(x["name"]));v=x["price"]
+                    if k and type(v) in (float,int) and 1<v<=1000:prices[k]={"decimal":v}
+                if set(prices)!={"yes","no"}:continue
+                out[mid]={"provider":book["title"]+" via The Odds API","prices":prices,"observed_at":seen,"retrieved_at":now,"market":mid,
+                          "note":"Actual single-market quote; not a combined bookmaker price."}
+            except (TypeError,KeyError,ValueError):continue
+    return list(out.values())
+
 def trusted_quote(fixture,now):
     try:
         q=fixture["quote"];seen=moment(q["observed_at"])
@@ -65,11 +101,11 @@ def trusted_quote(fixture,now):
 def supplement(fixtures,state,persist,now=None):
     if os.environ.get("ENABLE_FREE_ODDS")!="true" or not os.environ.get("THE_ODDS_API_KEY"):
         return {"status":"not_configured","requests":0,"matched":0}
-    now=now or now_iso();month=now[:7]
+    fixed_clock=now is not None;now=now or now_iso();month=now[:7]
     if state.get("month")!=month:state.clear();state.update({"month":month,"requests":0})
     counts=Counter(SPORTS.get(family(e["league"])) for e in fixtures if not trusted_quote(e,now))
     counts.pop(None,None)
-    requests=matched=0;status="ok"
+    requests=matched=additional=0;status="ok";event_candidates=[]
     for sport,_ in counts.most_common(RUN_LIMIT):
         if state.get("requests",0)>=MONTHLY_LIMIT or state.get("remaining",500)<=25:
             status="quota_guard";break
@@ -82,6 +118,23 @@ def supplement(fixtures,state,persist,now=None):
             status="partial";continue
         for e in fixtures:
             if trusted_quote(e,now) or SPORTS.get(family(e["league"]))!=sport:continue
-            q=quote_for(e,rows,now)
+            q=quote_for(e,rows,now if fixed_clock else now_iso())
             if q:e["quote"]=q;matched+=1
-    return {"status":status,"requests":requests,"matched":matched,"month_requests":state.get("requests",0),"local_month_limit":MONTHLY_LIMIT,"remaining":state.get("remaining")}
+            if e.get("sport")=="football":
+                event=match_event(e,rows)
+                if event and isinstance(event.get("id"),str):event_candidates.append((e,sport,event["id"]))
+    # At most one extra event per UTC day and two credits, within existing limit.
+    # Reserve credits before requesting, even if response fails or returns empty.
+    if status!="quota_header_missing" and event_candidates and state.get("extra_day")!=now[:10] and state.get("requests",0)+2<=MONTHLY_LIMIT and state.get("remaining",0)>27:
+        fixture,sport,event_id=min(event_candidates,key=lambda x:x[0]["start"])
+        state["extra_day"]=now[:10];state["requests"]+=2;persist(state);requests+=2
+        try:
+            event,remaining=request_markets(sport,event_id,os.environ["THE_ODDS_API_KEY"])
+            if remaining is not None:
+                state["remaining"]=remaining;persist(state)
+                if event.get("id")==event_id:
+                    fixture["market_quotes"]=market_quotes(fixture,event,now if fixed_clock else now_iso())
+                    additional=len(fixture["market_quotes"])
+            else:status="quota_header_missing"
+        except Exception:status="partial"
+    return {"status":status,"requests":requests,"matched":matched,"additional_market_quotes":additional,"month_requests":state.get("requests",0),"local_month_limit":MONTHLY_LIMIT,"remaining":state.get("remaining")}

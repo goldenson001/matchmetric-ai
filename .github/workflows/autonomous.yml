@@ -42,6 +42,12 @@ jobs:
         run: |
           python -m engine.multisport --limit 5
           python -m engine.multisport_research
+      - name: Verify open odds and goal-timing research snapshots
+        continue-on-error: true
+        run: python -m engine.open_research
+      - name: Collect licensed NFL injury-report observations
+        continue-on-error: true
+        run: python -m engine.nfl_open_data
       - name: Retrieve fixtures, learn, forecast, and settle
         env:
           ENABLE_FREE_ODDS: ${{ vars.ENABLE_FREE_ODDS }}
