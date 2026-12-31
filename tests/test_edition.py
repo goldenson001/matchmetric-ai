@@ -29,3 +29,15 @@ class EditionTests(unittest.TestCase):
         r=self.row();f={**r,"status":"final","start":"2026-12-30T12:00:00+00:00","home_score":2,"away_score":1}
         x=model.display_form(r,[f],"2026-12-31T01:00:00+00:00")
         self.assertEqual(x["home_form"][0]["for"],2);self.assertEqual(x["away_form"][0]["for"],1);self.assertEqual(len(x["h2h"]),1)
+    def test_prior_college_history_display_only(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from engine import college_history as C, archive
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);league="mens-college-basketball";now="2026-12-31T14:00:00+00:00"
+            archive.write(root/(league+"-2026.json.gz"),{"rows":[{"id":"previous"}]},True)
+            archive.write(root/(league+"-2027.json.gz"),{"rows":[{"id":"current"}]},True)
+            with patch.object(C,"CACHE",root):
+                self.assertEqual(C.display_lookup(now),[{"id":"previous"}])
+                self.assertEqual(C.lookup(now),[{"id":"current"}])

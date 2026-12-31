@@ -66,7 +66,7 @@ function scoreBoard(m){
  el('small',{class:'score-source'},v.detail&&v.state==='live'?v.detail+' · ':'',v.observed_at?'Updated '+clock(v.observed_at)+' · '+(v.source||'Score provider'):v.state==='inactive'?(v.detail||'Provider marked inactive'):null,v.state==='final'&&!v.certified?' · Awaiting archive settlement':'' ));
 }
 function historyBlocks(m){
- const c=m.context||{},hist=(name,rows)=>el('div',{class:'history-block'},el('strong',{},name),el('small',{class:'history-caption'},'Last five · '+(rows||[]).length+' available'),(rows||[]).length?[...rows].reverse().map(r=>el('div',{class:'history-line'},el('span',{},r.opponent||'Opponent',r.date?el('small',{},r.date):null),el('strong',{class:r.for>r.against?'form-win':r.for<r.against?'form-loss':'form-draw'},r.for+'–'+r.against),el('span',{class:'form-tag'},r.for>r.against?'W':r.for<r.against?'L':'D'))):el('small',{class:'note'},'No verified results available'));
+ const c=m.display_history||m.context||{},hist=(name,rows)=>el('div',{class:'history-block'},el('strong',{},name),el('small',{class:'history-caption'},'Last five · '+(rows||[]).length+' available'),(rows||[]).length?[...rows].reverse().map(r=>el('div',{class:'history-line'},el('span',{},r.opponent||'Opponent',r.date?el('small',{},r.date):null),el('strong',{class:r.for>r.against?'form-win':r.for<r.against?'form-loss':'form-draw'},r.for+'–'+r.against),el('span',{class:'form-tag'},r.for>r.against?'W':r.for<r.against?'L':'D'))):el('small',{class:'note'},'No verified results available'));
  const h2h=c.h2h||[];
  return el('div',{class:'match-history'},hist(m.home,c.home_form),hist(m.away,c.away_form),el('div',{class:'history-block'},el('strong',{},'Head-to-head'),el('small',{class:'history-caption'},'Latest meetings · '+h2h.length+' available'),h2h.length?[...h2h].reverse().map(h=>el('div',{class:'h2h-line'},el('small',{},h.date),el('span',{},h.home),el('strong',{},h.home_score+'–'+h.away_score),el('span',{},h.away))):el('small',{class:'note'},'No verified head-to-head results')));
 }
@@ -98,7 +98,7 @@ function filters(){
  return [sports,el('div',{class:'searchbar'},input,select,avail)];
 }
 function matches(){
- add(heading('Match explorer','Compare all supported outcome probabilities and match evidence.'),warning()||el('span',{}),...filters(),el('div',{id:'results'}));renderResults();
+ add(heading('Match explorer','Frozen daily predictions · live scores · verified pre-forecast history. Supplemental scores do not revise the model’s original inputs.'),warning()||el('span',{}),...filters(),el('div',{id:'results'}));renderResults();
 }
 function renderResults(){
  const target=$('results');if(!target)return;target.replaceChildren();

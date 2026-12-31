@@ -61,6 +61,14 @@ def lookup(now):
         # remain usable. Never create upcoming fixtures from this archive.
         rows.extend(record.get("rows",[]))
     return rows
+def display_lookup(now):
+    """Previous-season completed scores used only for visible history."""
+    season=season_for(now)-1;rows=[]
+    for league in SOURCES:
+        record=read(CACHE/(league+f"-{season}.json.gz"),{})
+        rows.extend(record.get("rows",[]))
+    return rows
+
 def merge(primary,imported):
     existing={event_key(e):e for e in primary};conflicts=set();added=0;matched=0
     def fact(e):return (e["home_id"],e["away_id"],moment(e["start"]),e["home_score"],e["away_score"])
@@ -81,5 +89,13 @@ def main():
                 old=collect(l,year,now);write(path,old,True);attempt="verified"
             except Exception as exc:attempt="stale" if old else "unavailable"
         report["leagues"][l]={**{k:v for k,v in old.items() if k!="rows"},"completed_matches":len(old.get("rows",[])),"status":attempt}
+    report["previous_season_display_only"]={}
+    for l in SOURCES:
+        past=year-1;path=CACHE/(l+f"-{past}.json.gz");old=read(path,{})
+        attempt="cached"
+        if not old or len(old.get("rows",[]))<100:
+            try:old=collect(l,past,now);write(path,old,True);attempt="verified"
+            except Exception:attempt="unavailable"
+        report["previous_season_display_only"][l]={**{k:v for k,v in old.items() if k!="rows"},"completed_matches":len(old.get("rows",[])),"status":attempt}
     write(PUBLIC,report);print(report)
 if __name__=="__main__":main()

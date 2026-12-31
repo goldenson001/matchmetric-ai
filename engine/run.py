@@ -270,10 +270,19 @@ def main():
     euro=read_json(PUBLIC/"euro-odds-research.json",{})
     special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
     daily_btts_win=previous.get("btts_win_parlays",[]) if edition_locked else builder.select_btts_win(rows,day,parlays,active_keys,now_iso(),special_evidence)
-    # Unforecastable fixtures can still show real history; separate from
-    # prediction inputs, anchored to the edition's original time.
+    # Supplemental score history is display-only, including previous college
+    # season. Earlier forecast probabilities/context remain untouched.
     cutoff=(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso()
-    missing=[{**m,"context":m.get("context") or display_form(m,hist,cutoff)} for m in missing]
+    display_hist,_=college_history.merge(hist,college_history.display_lookup(now_iso()))
+    def supplemental(m):
+        candidate=display_form(m,display_hist,m.get("forecast_at") or cutoff)
+        base=m.get("display_history") or m.get("context") or {}
+        result={k:(candidate[k] if len(candidate[k])>=len(base.get(k,[])) else base[k]) for k in ("home_form","away_form","h2h")}
+        return {**result,"scope":"Verified completed same-league scores before the forecast cutoff; supplemental display, not revised model inputs.","observed_at":now_iso()}
+    for m in rows:
+        m["display_history"]=supplemental(m)
+        if m["key"] in ledger:ledger[m["key"]]["display_history"]=m["display_history"]
+    missing=[{**m,"display_history":supplemental(m)} for m in missing]
     stats=performance(ledger,parlays)
     daily_parlays=edition.fixed_cards(daily_parlays,parlays)
     daily_builders=edition.fixed_cards(daily_builders,parlays)

@@ -36,7 +36,7 @@ def fixed_rows(previous, current, ledger):
         if fresh:
             row={**old}
             # Only result/status/quote observations may change inside an edition.
-            for field in ("settled","inactive","superseded_by","settlement_corrections","live_status","current_fixture_verified","quote","quote_observations","availability_observations","news","news_flag"):
+            for field in ("settled","inactive","superseded_by","settlement_corrections","live_status","display_history","current_fixture_verified","quote","quote_observations","availability_observations","news","news_flag"):
                 if field in fresh:row[field]=fresh[field]
                 elif field=="inactive" and fresh.get("settled"):row.pop(field,None)
             # Match market probabilities remain byte-identical; actuals only.
