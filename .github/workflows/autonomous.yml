@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'engine/**'
+      - 'backtest.py'
       - 'site/**'
       - 'tests/**'
       - '.github/workflows/autonomous.yml'
@@ -21,7 +22,7 @@ jobs:
       contents: write
       pages: read
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,8 +35,13 @@ jobs:
       - name: Bounded CC0 historical backfill and research validation
         continue-on-error: true
         run: |
-          python -m engine.historical --limit 8
-          python -m engine.research
+          python -m engine.historical --limit 12
+          python -m engine.research --all
+      - name: Bounded multi-sport score research
+        continue-on-error: true
+        run: |
+          python -m engine.multisport --limit 5
+          python -m engine.multisport_research
       - name: Retrieve fixtures, learn, forecast, and settle
         env:
           ENABLE_FREE_ODDS: ${{ vars.ENABLE_FREE_ODDS }}

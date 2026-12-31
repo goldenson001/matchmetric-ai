@@ -4,8 +4,9 @@ import datetime as dt
 from collections import defaultdict
 from statistics import mean, pstdev
 from .identity import family, team, moment
+from .evidence import summarize
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PARAMS = [
     {"name": "balanced", "shrink": 6, "recent": 12, "h2h": .08},
     {"name": "recent", "shrink": 4, "recent": 7, "h2h": .06},
@@ -227,7 +228,7 @@ def tune(history,research=None):
             else:gate="accepted" if passed else "holdout_not_improved"
             if not passed:best=base
         loss,n,params,training_events=best
-        hold=[]; hit=[]; by_market=defaultdict(list); baseline=[];groups_count=0; builder_validation=defaultdict(list)
+        hold=[]; hit=[]; by_market=defaultdict(list); confidence=defaultdict(list); baseline=[];groups_count=0; builder_validation=defaultdict(list)
         from .builder import probabilities, TEMPLATES, matches as combo_matches
         for e in holdout:
             pred=predict(e,items,params,False); old=predict(e,items,PARAMS[0],False)
@@ -238,7 +239,7 @@ def tune(history,research=None):
                 if v is None or bv is None:continue
                 hold.append(v);baseline.append(bv)
                 top=max(m["outcomes"],key=lambda o:o["p"]); ok=top["id"]==y; hit.append(ok)
-                by_market[m["id"]].append((v,ok,top["p"]))
+                by_market[m["id"]].append((v,ok,top["p"]));confidence[m["id"]].append((top["id"],top["p"],ok))
             if e["sport"]=="football":
                 for k,p in probabilities(pred[0]).items():
                     y=combo_matches(TEMPLATES[k],*score(e));builder_validation[k].append((p,y))
@@ -248,15 +249,15 @@ def tune(history,research=None):
                     if m["id"] not in {"dc_1X","dc_X2","dc_12","total_1.5","total_3.5"}:continue
                     y=actual(m,*score(e));v=brier(m,y)
                     if v is not None:
-                        top=max(m["outcomes"],key=lambda o:o["p"]);by_market[m["id"]].append((v,top["id"]==y,top["p"]))
+                        top=max(m["outcomes"],key=lambda o:o["p"]);by_market[m["id"]].append((v,top["id"]==y,top["p"]));confidence[m["id"]].append((top["id"],top["p"],top["id"]==y))
         market_reports={k:{"n":len(vals),"brier":round(avg([x[0] for x in vals],0),4),
                             "accuracy":round(avg([x[1] for x in vals],0),4),
-                            "mean_confidence":round(avg([x[2] for x in vals],0),4)} for k,vals in by_market.items()}
+                            "mean_confidence":round(avg([x[2] for x in vals],0),4),"confidence_bins":summarize(confidence[k])} for k,vals in by_market.items()}
         report={"model":params["name"],"candidate":candidate,"promotion_gate":gate,"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
                 "brier":round(avg(hold,0),4) if hold else None,"baseline_brier":round(avg(baseline,0),4) if baseline else None,
                 "accuracy":round(avg(hit,0),4) if hit else None,"markets":market_reports,
                 "builder_markets":{k:{"n":len(v),"brier":round(avg([(p-y)**2 for p,y in v],0),4),
-                "observed":round(avg([y for p,y in v],0),4),"mean_probability":round(avg([p for p,y in v],0),4)} for k,v in builder_validation.items()},
+                "observed":round(avg([y for p,y in v],0),4),"mean_probability":round(avg([p for p,y in v],0),4),"confidence_bins":summarize([("yes",p,y) for p,y in v])} for k,v in builder_validation.items()},
                 "validation_end":training[-1]["start"] if training else None,"holdout_start":holdout[0]["start"] if holdout else None}
         models[league]=params;reports[league]=report
         for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report

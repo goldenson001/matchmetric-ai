@@ -26,7 +26,7 @@ class BuilderArchiveTests(unittest.TestCase):
     def row(self,i,home,away,validated=True):
         t="2026-12-31T23:00:00+00:00"
         c=self.ctx()
-        evidence={k:{"n":30,"observed":.6} for k in builder.TEMPLATES} if validated else {}
+        evidence={k:{"n":100,"observed":.6,"confidence_bins":{"yes:"+str(i):{"n":100,"wins":min(100,i*10+5)} for i in range(10)}} for k in builder.TEMPLATES} if validated else {}
         b=builder.build_forecast(c,1,{"builder_markets":evidence},"2026-12-31T10:00:00+00:00","balanced","test")
         return {**e(i,home,away),"league_name":"Test","key":str(i),"start":t,"forecast_at":"2026-12-31T10:00:00+00:00",
                 "builder":b,"markets":model.football_markets(c),"context":c}

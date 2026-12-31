@@ -47,7 +47,7 @@ class AuditTests(unittest.TestCase):
         now='2026-01-01T10:00:00+00:00'
         def row(i,h,a):
             x={**e(i,h,a),'start':'2026-01-01T15:00:00+00:00','league_name':'Test','key':str(i)}
-            return {**x,'context':{'home_matches':10,'away_matches':10},'validation':{'holdout_events':40,'markets':{'result':{'n':40}}},'markets':[model.market('result','Result',[('home','Home',.9),('draw','Draw',.05),('away','Away',.05)])]}
+            return {**x,'context':{'home_matches':10,'away_matches':10},'validation':{'holdout_events':40,'markets':{'result':{'n':40,'confidence_bins':{'home:9':{'n':40,'wins':38}}}}},'markets':[model.market('result','Result',[('home','Home',.9),('draw','Draw',.05),('away','Away',.05)])]}
         r=[row(1,'A','B'),row(2,'A','C'),row(3,'D','E')]
         with patch.object(run,'now_iso',return_value=now):
             self.assertFalse(run.make_parlays(r,'2026-01-01',{},set())[0]['legs'])

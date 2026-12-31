@@ -3,6 +3,7 @@ No bookmaker odds are inferred; fair decimal is an analytical probability transf
 """
 from collections import defaultdict
 from functools import lru_cache
+from .evidence import qualify
 from .identity import family, moment, signature
 
 # Each definition is a fixed, auditable binary event; no logically redundant
@@ -60,12 +61,14 @@ def select_tickets(rows,day,ledger,active_keys,now):
         if min(b["context"]["home_matches"],b["context"]["away_matches"])<7:continue
         for c in b["combinations"]:
             evidence=c["validation"]
-            if evidence.get("n",0)<20:continue
+            if evidence.get("n",0)<20 or c["id"]=="result:draw+total_1.5:yes":continue
+            gate=qualify(evidence,"yes",c["p"])
+            if not gate:continue
             options.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],
                 "league":r["league_name"],"start":r["start"],"market":"Same-match combination","market_id":"builder",
                 "outcome_id":c["id"],"outcome":" + ".join(x["label"] for x in c["components"]),
                 "components":c["components"],"p":c["p"],"fair_decimal":c["fair_decimal"],"quote":None,
-                "holdout_events":evidence["n"],"historical_success":evidence["observed"],
+                "holdout_events":gate["n"],"historical_success":gate["observed"],"qualification":gate,
                 "fixture_signature":signature(r),"forecast_at":b["forecast_at"]})
     cards=[]
     for tier,label,low,high in (("conservative","Higher confidence builder",.65,1.001),

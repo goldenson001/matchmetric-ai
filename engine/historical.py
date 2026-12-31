@@ -19,7 +19,7 @@ LEAGUES={"en.1":("eng.1","Premier League","Europe/London"),"en.2":("eng.2","Cham
  "it.2":("of:it.2","Serie B","Europe/Rome"),"fr.1":("fra.1","Ligue 1","Europe/Paris"),
  "fr.2":("of:fr.2","Ligue 2","Europe/Paris"),"nl.1":("ned.1","Eredivisie","Europe/Amsterdam"),
  "pt.1":("por.1","Primeira Liga","Europe/Lisbon"),"be.1":("bel.1","Belgian Pro League","Europe/Brussels")}
-SEASONS=[f"{year}-{str(year+1)[-2:]}" for year in range(2016,2026)]
+SEASONS=[f"{year}-{str(year+1)[-2:]}" for year in range(2010,2026)]
 MAX_BYTES=2_000_000
 def source_path(season,league):return f"{season}/{league}.json"
 def parse(raw,season,league):

@@ -48,3 +48,12 @@ This is an independently hosted informational sports analytics dashboard, not a 
 - [football-data.org](https://www.football-data.org/pricing) has a free registration-required plan (delayed scores, 12 competitions and basic data); detailed odds, lineups, cards and corners are not on its free tier. No account or license is assumed. The active no-key providers remain the primary data feeds.
 
 Deployment is noncommercial informational analysis; no paid services or betting transactions are enabled. See [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) and [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
+
+### v1.3: independent evidence and historical expansion
+
+- Forecast and ticket records are immutable. If the same provider changes kickoff with unchanged participants, the previous unsettled record is superseded, its tickets voided, and a fresh pre-event forecast may be created. Participant conflicts are rejected.
+- Ticket eligibility requires a separate outcome-specific confidence bin with at least 20 held-out observations; the observed success and Wilson lower confidence bound must clear the documented tolerances. Adjusted calibration powers do not inherit unadjusted evidence. No ticket is forced. These screening rules do not guarantee ticket success or betting value.
+- Historical football archive backfills to 2010 if the pinned OpenFootball source supplies it. Other score-only research imports: nflverse (CC BY 4.0, schedules by Lee Sharpe), FiveThirtyEight (CC BY 4.0; game information from Basketball-Reference), and Retrosheet. Imports and historical research are separate from live settlement. NBA archive is old, not a current form feed.
+- The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at 20 Sunset Rd., Newark, DE 19711.
+- Run `python backtest.py state/history.json.gz replay.json` for the offline rolling replay; `site/data/rolling-replay.json` captures the frozen 3,497-result replay, with input SHA-256 and per-market metrics. This is a counterfactual approximation, not historical betting ROI, and lacks original historical odds, news, or fixture snapshots.
+- `python -m engine.multisport --limit 5` and `python -m engine.multisport_research` backfill and test additional sports under a calendar-date availability lag. Imports are bounded, source-attributed, and cache validated results. No paid resources are required.

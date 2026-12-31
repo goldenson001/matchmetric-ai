@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import mean
 from zoneinfo import ZoneInfo
 from unittest.mock import patch
+from .evidence import summarize
 from . import archive, historical as H, model as M, builder as B, run
 UTC=dt.timezone.utc
 REPORT=H.ROOT/"site"/"data"/"research.json"
@@ -51,16 +52,16 @@ def test_league(l,paths):
             m=M.football_markets(c,False)[0];dev_scores[p["name"]].append(M.brier(m,M.actual(m,*M.score(e))))
     baseline=M.PARAMS[0];fixed_loss=mean(dev_scores[baseline["name"]]) if dev_scores[baseline["name"]] else 1
     chosen=min((p for p in M.PARAMS if len(dev_scores[p["name"]])>=100 and mean(dev_scores[p["name"]])+.002<fixed_loss),key=lambda p:mean(dev_scores[p["name"]]),default=baseline)
-    j=M.PARAMS.index(chosen); evidence=defaultdict(list);be=defaultdict(list)
+    j=M.PARAMS.index(chosen); evidence=defaultdict(list);be=defaultdict(list);ce=defaultdict(list);bc=defaultdict(list)
     for e in development:
         cs=dev_predictions.get(e["key"])
         if not cs:continue
         c=cs[j]
         for m in M.football_markets(c):
-            top=max(m["outcomes"],key=lambda o:o["p"]);y=M.actual(m,*M.score(e));evidence[m["id"]].append(int(top["id"]==y))
-        for k,p in B.probabilities(c).items():be[k].append(int(B.matches(B.TEMPLATES[k],*M.score(e))))
-    validation={"holdout_events":len(dev_predictions),"markets":{k:{"n":len(v),"accuracy":mean(v)} for k,v in evidence.items()},
-                "builder_markets":{k:{"n":len(v),"observed":mean(v)} for k,v in be.items()}}
+            top=max(m["outcomes"],key=lambda o:o["p"]);y=M.actual(m,*M.score(e));evidence[m["id"]].append(int(top["id"]==y));ce[m["id"]].append((top["id"],top["p"],top["id"]==y))
+        for k,p in B.probabilities(c).items():be[k].append(int(B.matches(B.TEMPLATES[k],*M.score(e))));bc[k].append(("yes",p,B.matches(B.TEMPLATES[k],*M.score(e))))
+    validation={"holdout_events":len(dev_predictions),"markets":{k:{"n":len(v),"accuracy":mean(v),"confidence_bins":summarize(ce[k])} for k,v in evidence.items()},
+                "builder_markets":{k:{"n":len(v),"observed":mean(v),"confidence_bins":summarize(bc[k])} for k,v in be.items()}}
     scores=defaultdict(list);builders=defaultdict(list);fixed=[];bins=defaultdict(list);rows=[]
     for e in test:
         prior=eligible(e,events);c=M.context(e,prior,chosen);base=M.context(e,prior,baseline)
