@@ -6,8 +6,8 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability
-from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
+from . import archive,builder,free_odds,tickets,college_history,availability,edition
+from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
 STATE=ROOT/"state"; PUBLIC=ROOT/"site"/"data"
@@ -166,6 +166,8 @@ def optional_ai(report):
 def main():
     STATE.mkdir(exist_ok=True);PUBLIC.mkdir(exist_ok=True)
     today=dt.datetime.now(TZ).date(); day=today.isoformat()
+    previous=read_json(PUBLIC/"dashboard.json",{})
+    edition_locked=edition.locked(previous,day)
     history=read_gz(STATE/"history.json.gz",[])
     ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
@@ -185,6 +187,9 @@ def main():
     feedback=feedback_calibration(ledger)
     rows=[];missing=[];active_keys=set()
     for e in upcoming:
+        # Keep today's slate fixed after its first edition. Tomorrow's early
+        # fixtures may still be archived before midnight.
+        if edition_locked and local_day(e)==day and not any(r.get("key") and same_fixture(r,e) for r in previous["matches"]):continue
         key=reconcile_key(e,ledger,now_iso())
         if key is None:
             missing.append({**e,"reason":"Provider fixture identity conflict or superseded kickoff."});continue
@@ -210,6 +215,7 @@ def main():
                 availability.attach(r,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
                 active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
+        if edition_locked and local_day(e)==day:continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
         if not pr:
             missing.append({**e,"reason":"Insufficient settled league/team history for a responsible forecast."});continue
@@ -244,14 +250,36 @@ def main():
         if p.get("status") != "void":
             if any(any(same_fixture(ledger.get(leg["event_key"],{}),e) for e in inactive) for leg in p["legs"]):
                 p["status"]="void"
-    daily_parlays=make_parlays(rows,day,parlays,active_keys)
-    daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
+    edition.observe(ledger,observations,now_iso())
+    for r in rows:
+        updated=ledger.get(r.get("key"),{})
+        for k in ("settled","inactive","superseded_by","live_status"):
+            if k in updated:r[k]=updated[k]
+    # If all current sources fail at rollover, retain the previous edition.
+    if not edition_locked and previous.get("matches") and not any(x["today_ok"] for x in coverage.values()):
+        edition_locked=True
+        day=previous["date"]
+    if edition_locked:
+        rows=edition.fixed_rows(previous,rows,ledger)
+        missing=previous.get("unavailable",[])
+        daily_parlays=previous.get("parlays",[])
+        daily_builders=previous.get("builder_parlays",[])
+    else:
+        daily_parlays=make_parlays(rows,day,parlays,active_keys)
+        daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
     euro=read_json(PUBLIC/"euro-odds-research.json",{})
     special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
-    daily_btts_win=builder.select_btts_win(rows,day,parlays,active_keys,now_iso(),special_evidence)
+    daily_btts_win=previous.get("btts_win_parlays",[]) if edition_locked else builder.select_btts_win(rows,day,parlays,active_keys,now_iso(),special_evidence)
+    # Unforecastable fixtures can still show real history; separate from
+    # prediction inputs, anchored to the edition's original time.
+    cutoff=(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso()
+    missing=[{**m,"context":m.get("context") or display_form(m,hist,cutoff)} for m in missing]
     stats=performance(ledger,parlays)
+    daily_parlays=edition.fixed_cards(daily_parlays,parlays)
+    daily_builders=edition.fixed_cards(daily_builders,parlays)
+    daily_btts_win=edition.fixed_cards(daily_btts_win,parlays)
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
-    report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
+    report={"schema":1,"version":VERSION,"date":day,"edition_generated_at":(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso(),"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}

@@ -72,6 +72,21 @@ def model_team(e,side):
         value=str(e.get(side+"_id",""))
         if value.isdigit() and int(value)>0:return "espn:"+value
     return team(e,side)
+def display_form(e,history,as_of):
+    """Available same-league scores before the edition cutoff, even if a
+    fixture has insufficient data for a model forecast."""
+    cutoff=min(moment(e["start"]),moment(as_of))-dt.timedelta(hours=6)
+    hist=sorted((x for x in history if valid(x) and family(x["league"])==family(e["league"]) and moment(x["start"])<=cutoff),key=lambda x:x["start"])
+    h,a=model_team(e,"home"),model_team(e,"away")
+    def form(t):
+        result=[]
+        for x in hist:
+            hs,ats=model_team(x,"home"),model_team(x,"away")
+            if t==hs:result.append({"date":x["start"][:10],"opponent":x["away"],"for":x["home_score"],"against":x["away_score"]})
+            elif t==ats:result.append({"date":x["start"][:10],"opponent":x["home"],"for":x["away_score"],"against":x["home_score"]})
+        return result[-5:]
+    h2h=[{"date":x["start"][:10],"home":x["home"],"away":x["away"],"home_score":x["home_score"],"away_score":x["away_score"]} for x in hist if {model_team(x,"home"),model_team(x,"away")}=={h,a}][-5:]
+    return {"home_form":form(h),"away_form":form(a),"h2h":h2h}
 def context(e, history, params, as_of=None):
     kickoff=moment(e["start"])
     cutoff=min(kickoff,moment(as_of) if as_of else kickoff)-dt.timedelta(hours=6)
@@ -110,8 +125,8 @@ def context(e, history, params, as_of=None):
     totals=[x["home_score"]+x["away_score"] for x in hist[-300:]]
     return {"home_mu":mu_h,"away_mu":mu_a,"home_matches":len(home),"away_matches":len(away),
             "league_matches":len(hist),"h2h_count":len(h2h),"h2h":[{"date":x["start"][:10],"home":x["home"],"away":x["away"],"home_score":x["home_score"],"away_score":x["away_score"]} for x in h2h],
-            "home_form":[{"opponent": x["away"] if x["_home_team"]==hteam else x["home"],"for":goals_for(x,hteam)[0],"against":goals_for(x,hteam)[1]} for x in home[-5:]],
-            "away_form":[{"opponent": x["away"] if x["_home_team"]==ateam else x["home"],"for":goals_for(x,ateam)[0],"against":goals_for(x,ateam)[1]} for x in away[-5:]],
+            "home_form":[{"date":x["start"][:10],"opponent": x["away"] if x["_home_team"]==hteam else x["home"],"for":goals_for(x,hteam)[0],"against":goals_for(x,hteam)[1]} for x in home[-5:]],
+            "away_form":[{"date":x["start"][:10],"opponent": x["away"] if x["_home_team"]==ateam else x["home"],"for":goals_for(x,ateam)[0],"against":goals_for(x,ateam)[1]} for x in away[-5:]],
             "margin_sd":max(1,pstdev(margins)),"total_sd":max(1,pstdev(totals))}
 def football_score_matrix(c,power=1.0):
     # Last Poisson bucket is 15+; tails are tiny at clipped rates. Assign to 15 for bounded matrix.

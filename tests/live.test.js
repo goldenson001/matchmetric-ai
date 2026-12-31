@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict'),L=require('../site/live.js');
+const row={id:'1',key:'eng.1:1',league:'eng.1',sport:'football',home_id:'10',away_id:'20',home:'Home FC',away:'Away FC',start:'2026-12-31T14:00:00Z'};
+const now=Date.parse('2026-12-31T16:00:00Z');
+const event=(state,completed,hs,as,detail='')=>({id:'1',competitions:[{date:row.start,competitors:[{homeAway:'home',team:{id:'10',displayName:'Home FC'},score:hs},{homeAway:'away',team:{id:'20',displayName:'Away FC'},score:as}],status:{type:{state,completed,shortDetail:detail}}}]});
+const live=L.matchEspn(row,event('in',false,'0','1','55 min'),now);
+assert.equal(live.state,'live');assert.equal(live.home,0);assert.equal(live.away,1);
+const final=L.matchEspn(row,event('post',true,'2','2','Final'),now);assert.equal(final.state,'final');assert.equal(L.actual({id:'result'},2,2),'draw');
+assert.equal(L.actual({id:'result'},2,1),'home');assert.equal(L.actual({id:'btts'},2,1),'yes');
+assert.equal(L.matchEspn(row,event('post',true,null,'0'),now),null);
+assert.equal(L.matchEspn(row,event('post',true,'2','1','After extra time'),now),null);
+assert.equal(L.matchEspn({...row,away_id:'99'},event('post',true,'2','1'),now),null);
+assert.equal(L.matchEspn({...row,start:'2026-12-31T15:00:00Z'},event('post',true,'2','1'),now),null);
+assert.equal(L.merge(final,live),final);
+assert.equal(L.display({...row,settled:{home:3,away:1}},final).home,3);
+assert.equal(L.groups([row],now).size,1);assert.equal(L.groups([row],now-4*3600000).size,0);
+assert.equal(L.groups([{...row,settled:{home:1,away:1}}],now).size,0);
+assert.equal(L.count(''),null);assert.equal(L.count(0),0);
+console.log('Live score identity, score, status, and settlement assertions passed.');

@@ -94,6 +94,9 @@ def parse_event(event, league):
             if hs is None or as_ is None or (hs==as_ and sport not in ("football","american-football")):return None
             if moment(start)>=dt.datetime.now(UTC):return None
             state="final"
+        elif status.get("state")=="in" and not any(w in detail for w in ("cancel","postpon","abandon","suspend","forfeit")):
+            hs,as_=parse_score(h.get("score")),parse_score(a.get("score"))
+            state="live"
         elif status.get("state")=="pre" and not any(w in detail for w in ("cancel","postpon","abandon","suspend","tbd","forfeit")):
             hs=as_=None; state="scheduled"
         elif any(w in detail for w in ("cancel","postpon","abandon","forfeit","suspend")):
@@ -106,7 +109,8 @@ def parse_event(event, league):
             "home_id":str(home["id"]),"away_id":str(away["id"]),"home":home.get("displayName") or home.get("name"),
             "away":away.get("displayName") or away.get("name"),"home_score":hs,"away_score":as_,
             "source":"ESPN public scoreboard","source_url":url or f"{BASE}/{league[1]}/{code}/scoreboard",
-            "quote":extract_quote(c) if state=="scheduled" else None,"neutral":c.get("neutralSite") is True}
+            "quote":extract_quote(c) if state=="scheduled" else None,"neutral":c.get("neutralSite") is True,
+            "status_detail":str(status.get("shortDetail") or status.get("detail") or "")[:100]}
     except (KeyError,IndexError,TypeError,ValueError):return None
 def safe_url(url,hosts):
     if not isinstance(url,str):return False
