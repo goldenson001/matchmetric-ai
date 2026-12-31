@@ -44,7 +44,9 @@ jobs:
           python -m engine.multisport_research
       - name: Verify open odds and goal-timing research snapshots
         continue-on-error: true
-        run: python -m engine.open_research
+        run: |
+          python -m engine.open_research
+          python -m engine.btts_price_research
       - name: Collect licensed NFL injury-report observations
         continue-on-error: true
         run: python -m engine.nfl_open_data

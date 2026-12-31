@@ -64,3 +64,15 @@ class InjurySourceTests(unittest.TestCase):
         self.assertEqual(report["upcoming_team_reports"][0]["status_counts"]["out"],3)
         report=analyze(rows,[game],2024,"2024-09-06T03:00:00Z")
         self.assertEqual(report["upcoming_team_reports"],[])
+
+class BttsResearchTests(unittest.TestCase):
+    def test_sample_rejects_unverified_zip(self):
+        from engine.btts_price_research import read_sample
+        with self.assertRaises(ValueError):read_sample(b"not the source")
+    def test_late_price_exclusion(self):
+        from engine.btts_price_research import analyze
+        match={"op_id":"x","home_goals":"2","away_goals":"1","match_date":"2024-09-01","kickoff_time":"16:00","home_team":"A","away_team":"B","ft_result":"2:1"}
+        q={**match,"bookmaker":"bwin.fr","open_at":"2024-08-31T12:00:00Z","close_at":"2024-09-01T16:00:00Z","close_yes":"2","close_no":"2"}
+        result=analyze({"matches.csv":[match],"odds_bts.csv":[q],"odds_ou.csv":[]})
+        self.assertEqual(result["excluded_quotes"]["btts"],1)
+        self.assertEqual(result["markets"],{})
