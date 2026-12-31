@@ -65,14 +65,21 @@ def opponent_adjusted(hist,hteam,ateam,havg,aavg,shrink,neutral):
         defense=defaultdict(float,{t:sums[t]/(weights[t]+shrink) for t in sums})
     if neutral:havg=aavg=(havg+aavg)/2
     return havg+attack[hteam]+defense[ateam],aavg+attack[ateam]+defense[hteam]
+def model_team(e,side):
+    # College sources share ESPN's positive numeric team IDs. Names can change,
+    # and identical names can belong to distinct colleges.
+    if e.get("league") in ("mens-college-basketball","womens-college-basketball"):
+        value=str(e.get(side+"_id",""))
+        if value.isdigit() and int(value)>0:return "espn:"+value
+    return team(e,side)
 def context(e, history, params, as_of=None):
     kickoff=moment(e["start"])
     cutoff=min(kickoff,moment(as_of) if as_of else kickoff)-dt.timedelta(hours=6)
     # Backtests assume scores become available six hours after kickoff; live use
     # only already retrieved finals and the forecast's actual timestamp.
-    hist=sorted(({**x,"_home_team":team(x,"home"),"_away_team":team(x,"away")} for x in history if valid(x)
+    hist=sorted(({**x,"_home_team":model_team(x,"home"),"_away_team":model_team(x,"away")} for x in history if valid(x)
                   and family(x["league"])==family(e["league"]) and moment(x["start"])<=cutoff),key=lambda x:x["start"])
-    hteam,ateam=team(e,"home"),team(e,"away")
+    hteam,ateam=model_team(e,"home"),model_team(e,"away")
     home=team_games(hist,hteam); away=team_games(hist,ateam)
     if len(hist)<20 or min(len(home),len(away))<4: return None
     freshness=45 if e["sport"] in ("football","american-football") else 30
@@ -193,9 +200,10 @@ def split_time(items,ratio=.78,gap_hours=6):
     test=[x for x in items if moment(x["start"])>=split]
     return train[-160:],test[-200:]
 
-def tune(history,research=None,multisport=None):
+def tune(history,research=None,multisport=None,euro_odds=None):
     research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])} if (research or {}).get("engine_version")==VERSION else {}
     other=(multisport or {}).get("leagues",{}) if (multisport or {}).get("model_version")==VERSION else {}
+    euro=(euro_odds or {}).get("leagues",{}) if (euro_odds or {}).get("status")=="verified" and (euro_odds or {}).get("model_version")==VERSION else {}
     groups=defaultdict(list)
     for e in sorted((e for e in history if valid(e)),key=lambda e:(e["start"],event_key(e))):groups[family(e["league"])].append(e)
     models={};reports={}
@@ -224,7 +232,15 @@ def tune(history,research=None,multisport=None):
                     paired.append((brier(new[1][0],y),brier(old[1][0],y)))
             external=research.get(league)
             passed=len(paired)>=40 and avg([x[0] for x in paired],1)+.002<avg([x[1] for x in paired],0)
-            if external and (not external.get("research_gate_passed") or external.get("candidate")!=candidate):
+            alt=euro.get(league,{})
+            # For the predeclared opponent-adjusted candidate use the more
+            # recent 2025/26 matched European odds test when it has >=200
+            # matches. Choose the source by coverage before checking its score.
+            if candidate=="opponent-adjusted" and alt.get("n",0)>=200:
+                confirmed=alt.get("candidate")==candidate and alt.get("candidate_brier",1)+.002<alt.get("balanced_brier",0)
+                if not confirmed:passed=False;gate="euro_research_not_confirmed"
+                else:gate="accepted_euro_confirmed" if passed else "holdout_not_improved"
+            elif external and (not external.get("research_gate_passed") or external.get("candidate")!=candidate):
                 passed=False;gate="research_not_confirmed"
             else:gate="accepted" if passed else "holdout_not_improved"
             if not passed:best=base
@@ -273,6 +289,13 @@ def tune(history,research=None,multisport=None):
                         slot["historical_confidence_bins"]=v
                         slot["historical_source"]=("OpenFootball" if league in research else league.upper()+" historical score research")+" "+str(ext["test_season"])+" · "+params["name"]
         except (ValueError,TypeError,KeyError):pass
+        alt=euro.get(league,{})
+        if alt.get("candidate")==params["name"]:
+            for k,v in alt.get("combinations",{}).items():
+                slot=report["builder_markets"].setdefault(k,{"n":0})
+                if "historical_confidence_bins" not in slot and v.get("n",0)>=100:
+                    slot["historical_confidence_bins"]=v["bins"]
+                    slot["historical_source"]="European Soccer Database 2025/26 · "+params["name"]
         models[league]=params;reports[league]=report
         for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report
     return models,reports

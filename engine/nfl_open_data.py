@@ -26,7 +26,7 @@ def analyze(rows,games,season,observed_at):
             for side in ("home","away"):
                 key=(g["week"],g[side+"_team"])
                 if key in schedule:raise ValueError("duplicate team/week")
-                schedule[key]=(g["game_id"],kickoff)
+                schedule[key]=(g["game_id"],kickoff,g.get("espn"))
         except (KeyError,ValueError,TypeError):continue
     report=Counter();timed=defaultdict(dict);current=defaultdict(dict)
     for r in rows:
@@ -34,13 +34,14 @@ def analyze(rows,games,season,observed_at):
             if r["season"]!=str(season) or r["game_type"]!="REG":continue
             key=(r["week"],r["team"]);player=r["gsis_id"]
             if not player or key not in schedule:continue
-            _,kickoff=schedule[key];status=r.get("report_status","").strip().lower()
+            _,kickoff,_=schedule[key];status=r.get("report_status","").strip().lower()
             report["matched_rows"]+=1
             if status not in {"out","doubtful","questionable","probable"}:continue
             report["explicit_status_rows"]+=1
             stamp=r.get("date_modified")
             if stamp:
                 seen=moment(stamp)
+                if seen>moment(observed_at):continue
                 if seen<kickoff:
                     report["timestamped_pre_kickoff_rows"]+=1
                     prev=timed[key].get(player)
@@ -55,15 +56,15 @@ def analyze(rows,games,season,observed_at):
     summary=[]
     for key,players in current.items():
         counts=Counter(players.values())
-        game_id,kickoff=schedule[key]
-        summary.append({"game_id":game_id,"week":key[0],"team":key[1],"kickoff":kickoff.isoformat(),"status_counts":dict(counts)})
+        game_id,kickoff,espn_id=schedule[key]
+        summary.append({"game_id":game_id,"espn_id":espn_id,"week":key[0],"team":key[1],"kickoff":kickoff.isoformat(),"status_counts":dict(counts)})
     return {"season":season,"source_rows":len(rows),**dict(report),"timestamped_team_weeks":len(timed),
             "upcoming_team_reports":sorted(summary,key=lambda x:(x["kickoff"],x["team"]))}
 
 def main():
     path=PUBLIC/"nfl-injury-research.json";out=read_json(path,{})
     now=now_iso();year=int(now[:4])-(int(now[5:7])<7)
-    if out.get("status")=="verified" and out.get("observed_at","")[:10]==now[:10]:
+    if out.get("method")==2 and out.get("status")=="verified" and out.get("observed_at","")[:10]==now[:10]:
         snapshot=STATE/"research"/"nfl-injuries"/(now[:10]+".json.gz")
         if not snapshot.exists():write(snapshot,out,True)
         return
@@ -76,7 +77,7 @@ def main():
                 reports[str(season)]={**result,"source_sha256":h,"observed_at":observed,"status":"verified"}
             except Exception as e:reports[str(season)]={"status":"unavailable","error":type(e).__name__}
         status="verified" if any(r["status"]=="verified" for r in reports.values()) else "unavailable"
-        out={"source":SOURCE,"license":"CC BY 4.0","status":status,"observed_at":now_iso(),"schedule_sha256":gh,"seasons":reports,
+        out={"method":2,"source":SOURCE,"license":"CC BY 4.0","status":status,"observed_at":now_iso(),"schedule_sha256":gh,"seasons":reports,
              "scope":"Actual report coverage, not an injury probability model. Historical rows without pre-kickoff timestamps are NOT used as past forecast inputs. Upcoming team status counts are snapshots, not complete rosters or verified starting lineups."}
         if status=="verified":
             # immutable daily observed snapshots; no retroactive manufacture.

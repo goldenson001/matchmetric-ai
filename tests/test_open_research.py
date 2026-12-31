@@ -61,7 +61,7 @@ class InjurySourceTests(unittest.TestCase):
         rows=[{**r,"date_modified":"2024-09-05T20:00:00Z"},{**r,"gsis_id":"y","date_modified":"2024-09-06T02:00:00Z"},{**r,"gsis_id":"z"}]
         report=analyze(rows,[game],2024,"2024-09-05T20:30:00Z")
         self.assertEqual(report["timestamped_pre_kickoff_rows"],1)
-        self.assertEqual(report["upcoming_team_reports"][0]["status_counts"]["out"],3)
+        self.assertEqual(report["upcoming_team_reports"][0]["status_counts"]["out"],2)
         report=analyze(rows,[game],2024,"2024-09-06T03:00:00Z")
         self.assertEqual(report["upcoming_team_reports"],[])
 

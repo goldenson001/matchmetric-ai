@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets
+from . import archive,builder,free_odds,tickets,college_history,availability
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -168,13 +168,17 @@ def main():
     ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
     raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried)
+    lineups,lineup_status=availability.collect(upcoming)
+    nfl_reports=read_json(PUBLIC/"nfl-injury-research.json",{})
     odds_state=read_gz(STATE/"free-odds.json.gz",{})
     odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
-    hist,integrity=dedupe_finals(raw_history)
+    merged_history,college_merge=college_history.merge(raw_history,college_history.lookup(now_iso()))
+    hist,integrity=dedupe_finals(merged_history)
+    integrity["college_history"]=college_merge
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     research=read_json(PUBLIC/"research.json",{})
     corpus=read_json(PUBLIC/"historical.json",{})
-    models,reports=tune(hist,research,read_json(PUBLIC/"multisport-research.json",{}))
+    models,reports=tune(hist,research,read_json(PUBLIC/"multisport-research.json",{}),read_json(PUBLIC/"euro-odds-research.json",{}))
     settle(ledger,hist)
     feedback=feedback_calibration(ledger)
     rows=[];missing=[];active_keys=set()
@@ -201,6 +205,7 @@ def main():
                 builder.refresh_evidence(r,reports.get(e["league"],{}),now_iso())
                 n=match_news(e,news);archive.record_quote(r,e.get("quote"));
                 for q in e.get("market_quotes",[]):archive.record_quote(r,q)
+                availability.attach(r,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
                 active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
@@ -216,6 +221,7 @@ def main():
         if builder_record:row["builder"]=builder_record
         archive.record_quote(row,e.get("quote"))
         for q in e.get("market_quotes",[]):archive.record_quote(row,q)
+        availability.attach(row,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
@@ -237,7 +243,7 @@ def main():
     stats=performance(ledger,parlays)
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
+        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)

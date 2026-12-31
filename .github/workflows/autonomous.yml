@@ -47,9 +47,15 @@ jobs:
         run: |
           python -m engine.open_research
           python -m engine.btts_price_research
+          python -m engine.euro_odds_research
       - name: Collect licensed NFL injury-report observations
         continue-on-error: true
         run: python -m engine.nfl_open_data
+      - name: Refresh college basketball completed-score source
+        continue-on-error: true
+        run: |
+          python -m pip install --only-binary=:all: pyarrow==25.0.1
+          python -m engine.college_history
       - name: Retrieve fixtures, learn, forecast, and settle
         env:
           ENABLE_FREE_ODDS: ${{ vars.ENABLE_FREE_ODDS }}
