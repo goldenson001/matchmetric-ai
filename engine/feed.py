@@ -112,7 +112,7 @@ def safe_url(url,hosts):
     if not isinstance(url,str):return False
     try:
         p=urllib.parse.urlsplit(url)
-        return p.scheme=="https" and p.hostname in hosts and not p.username and not p.password
+        return p.scheme=="https" and p.hostname in hosts and not p.username and not p.password and p.port in (None,443)
     except ValueError:return False
 def scoreboard(league,start,end):
     sport,category,code,label=league
@@ -137,6 +137,18 @@ def get_news(league):
                     articles.append({"headline":str(title)[:200],"url":link,"published":published,"source":"ESPN news"})
             except (TypeError,ValueError):continue
     return articles
+def merge_schedule(events, primary, rows):
+    """Replace only corroborated fixtures, not the entire primary slate."""
+    events=dict(events)
+    originals=[v for v in events.values() if v["league"]==primary and v["status"]=="scheduled"]
+    for match in rows:
+        other=next((x for x in originals if same_fixture(match,x)),None)
+        if other:
+            events.pop(event_key(other),None)
+            if match["status"]=="scheduled" and other.get("quote"):match={**match,"quote":other["quote"]}
+        events[event_key(match)]=match
+    return events
+
 def gather(history, today, queried=None):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
     Separate current slate retrieval from historical collection: historical date ranges
@@ -184,14 +196,8 @@ def gather(history, today, queried=None):
             if len(real)>=30 or any(e["league"]==code for e in saved.values()):
                 # Keep both raw final reports for audit; prefer league schedule for
                 # current fixtures, supplement quote/news with exact ESPN match.
-                espn_up=[v for v in events.values() if v["league"]==primary and v["status"]=="scheduled"]
-                events={k:v for k,v in events.items() if v["league"]!=primary or v["status"]!="scheduled"}
-                active.discard(primary)
-                for match in rows:
-                    if match["status"]=="scheduled":
-                        other=next((x for x in espn_up if same_fixture(match,x)),None)
-                        if other and other.get("quote"):match={**match,"quote":other["quote"]}
-                    events[event_key(match)]=match
+                events=merge_schedule(events,primary,rows)
+                if not any(v["league"]==primary and v["status"]=="scheduled" for v in events.values()):active.discard(primary)
             else:
                 row["last_error"]="League schedule returned insufficient historical finals; ESPN retained."
         except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
@@ -243,7 +249,7 @@ def gather(history, today, queried=None):
     hist=sorted((e for e in saved.values() if cutoff.isoformat()<=e["start"][:10]<=today.isoformat() and moment(e["start"])<dt.datetime.now(UTC)),key=lambda e:e["start"])
     current=dt.datetime.now(UTC)
     upcoming=[e for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>current and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today]
-    news={};active={e["league"] for e in upcoming}
+    news={};active={family(e["league"]) for e in upcoming}
     with cf.ThreadPoolExecutor(max_workers=3) as pool:
         todo={pool.submit(get_news,l):l for l in LEAGUES if l[2] in active and l[2] not in blocked}
         for f in cf.as_completed(todo):

@@ -58,6 +58,14 @@ class AuditTests(unittest.TestCase):
             self.assertAlmostEqual(card['dependence_upper_bound'],.9)
             r[2]['validation']['markets']={}
             self.assertFalse(run.make_parlays(r,'2026-01-01',{}, {'1','2','3'})[0]['legs'])
+    def test_fallback_keeps_unmatched_primary_fixture(self):
+        x={**e(1,league='nhl',sport='hockey'),'status':'scheduled','quote':{'provider':'test'}}
+        y={**e(2,league='nhl',sport='hockey'),'status':'scheduled'}
+        alias={**x,'id':'alias','league':'nhl:league','quote':None}
+        merged=feed.merge_schedule({model.event_key(x):x,model.event_key(y):y},'nhl',[alias])
+        self.assertIn(model.event_key(y),merged)
+        self.assertNotIn(model.event_key(x),merged)
+        self.assertEqual(merged[model.event_key(alias)]['quote'],x['quote'])
     def test_losing_leg_settles_ticket(self):
         ledger={'a':{'sport':'football','settled':{},'markets':[{'id':'result','actual':'away'}]}}
         tickets={'x':{'legs':[{'event_key':'a','market_id':'result','outcome_id':'home'},{'event_key':'b','market_id':'result','outcome_id':'home'}]}}
