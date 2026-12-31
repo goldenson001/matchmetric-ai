@@ -5,6 +5,7 @@ from pathlib import Path
 from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
 from .identity import family, same_fixture, dedupe_finals, moment, signature
+from . import archive,builder,free_odds
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -24,24 +25,29 @@ def news_flag(news):
     return any(re.search(r"\b(injur(?:y|ed|ies)|suspension|suspended|ruled out|will miss|doubtful)\b",n["headline"],re.I) for n in news)
 def settle(ledger,history):
     final={event_key(e):e for e in history if valid(e)}
+    identities=defaultdict(list)
+    for e in final.values():identities[signature(e)].append(e)
     for k,row in ledger.items():
         e=final.get(k)
         if e and (row["home_id"],row["away_id"],row["start"])!=(e["home_id"],e["away_id"],e["start"]):continue
         if not e:
             # Alias only across different provider leagues with same competition,
             # exact normalized team identities, kickoff within the tolerance.
-            candidates=[x for x in history if x["league"]!=row["league"] and valid(x) and same_fixture(row,x)]
+            candidates=[x for x in identities.get(signature(row),[]) if x["league"]!=row["league"] and same_fixture(row,x)]
             if len(candidates)!=1:continue
             e=candidates[0]
         if moment(row.get("forecast_at",row["start"]))>=moment(row["start"]) and row.get("forecast_at"):continue
         h,a=score(e);prior=row.get("settled")
-        if prior and (prior["home"],prior["away"])==(h,a):continue
+        if prior and (prior["home"],prior["away"])==(h,a):
+            builder.settle_forecast(row,h,a);continue
         if prior:
             row.setdefault("settlement_corrections",[]).append(prior)
+        row.pop("inactive",None)
         row["settled"]={"home":h,"away":a,"settled_at":now_iso(),"result_source":e.get("source"),"result_key":event_key(e)}
         for m in row["markets"]:
             y=actual(m,h,a)
             m["actual"]=y if y in {x["id"] for x in m["outcomes"]} else None
+        builder.settle_forecast(row,h,a)
 def performance(ledger,parlays):
     out={"events_settled":0,"markets_settled":0,"correct_top":0,"brier":None,"accuracy":None,"buckets":[],"sports":{},"parlays_settled":0,"parlays_won":0}
     loss=[]; bins=defaultdict(list); sports=defaultdict(lambda:{"n":0,"correct":0});results=[];market_stats=defaultdict(list)
@@ -65,13 +71,19 @@ def performance(ledger,parlays):
     out["result_count"]=len(results)
     out["market_breakdown"]={k:{"n":len(v),"brier":sum(x[0] for x in v)/len(v),"accuracy":sum(x[1] for x in v)/len(v)} for k,v in market_stats.items()}
     out["sports"]={k:{**v,"accuracy":v["correct"]/v["n"]} for k,v in sports.items()}
+    ticket_stats=defaultdict(lambda:{"won":0,"lost":0,"pending":0,"void":0})
     for p in parlays.values():
         results=[]
         for leg in p["legs"]:
             r=ledger.get(leg["event_key"])
-            m=next((m for m in r["markets"] if m["id"]==leg["market_id"]),None) if r else None
-            if m and m.get("actual") is not None:results.append(m["actual"]==leg["outcome_id"])
-        if p.get("status")=="void":continue
+            if r and leg["market_id"]=="builder":
+                combo=next((c for c in r.get("builder",{}).get("combinations",[]) if c["id"]==leg["outcome_id"]),None)
+                if combo and "actual" in combo:results.append(combo["actual"])
+            else:
+                m=next((m for m in r["markets"] if m["id"]==leg["market_id"]),None) if r else None
+                if m and m.get("actual") is not None:results.append(m["actual"]==leg["outcome_id"])
+        if p.get("status")=="void":
+            ticket_stats[p.get("kind","standard")+":"+p.get("tier","unknown")]["void"]+=1;continue
         if len(results)==len(p["legs"]):
             p["status"]="won" if all(results) else "lost"
             out["parlays_settled"]+=1;out["parlays_won"]+=int(all(results))
@@ -79,6 +91,10 @@ def performance(ledger,parlays):
             # One known losing leg is sufficient; missing later leg outcomes cannot rescue it.
             p["status"]="lost";out["parlays_settled"]+=1
         else:p["status"]="pending"
+        ticket_stats[p.get("kind","standard")+":"+p.get("tier","unknown")][p["status"]]+=1
+    out["ticket_breakdown"]=dict(ticket_stats)
+    out["builder_breakdown"]=builder.combo_performance(ledger.values())
+    out["forecasts_total"]=len(ledger);out["tickets_total"]=len(parlays)
     return out
 TIERS=[("conservative","Conservative",.85,1.001,2),("balanced","Balanced",.80,.85,3),("higher","Higher risk",.70,.80,3)]
 def make_parlays(rows,day,parlay_ledger,active_keys=None):
@@ -147,10 +163,11 @@ def main():
     STATE.mkdir(exist_ok=True);PUBLIC.mkdir(exist_ok=True)
     today=dt.datetime.now(TZ).date(); day=today.isoformat()
     history=read_gz(STATE/"history.json.gz",[])
-    ledger=read_gz(STATE/"ledger.json.gz",{})
-    parlays=read_gz(STATE/"parlays.json.gz",{})
+    ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
     raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried)
+    odds_state=read_gz(STATE/"free-odds.json.gz",{})
+    odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
     hist,integrity=dedupe_finals(raw_history)
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     models,reports=tune(hist)
@@ -166,6 +183,14 @@ def main():
         if key in ledger:
             r=ledger[key]
             if (r["start"],r["home_id"],r["away_id"])==(e["start"],e["home_id"],e["away_id"]) or (r["league"]!=e["league"] and same_fixture(r,e)):
+                # Existing market outcomes are immutable. If an older forecast
+                # lacks a builder, create a separately timestamped new forecast
+                # from today's pre-kickoff information, never retroactive.
+                if e["sport"]=="football" and not r.get("builder") and not r.get("settled"):
+                    params=models.get(e["league"],PARAMS[0]);power=feedback.get(family(e["league"]),{}).get("power",1.0)
+                    generated=now_iso();pr=predict(e,hist,params,False,power=power,as_of=generated)
+                    if pr and moment(now_iso())<moment(e["start"]):
+                        r["builder"]=builder.build_forecast(pr[0],power,reports.get(e["league"],{}),generated,params["name"],VERSION)
                 n=match_news(e,news);active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
@@ -175,8 +200,10 @@ def main():
         generated=now_iso()
         if moment(generated)>=moment(e["start"]):continue
         c,markets=pr
+        builder_record=builder.build_forecast(c,power,reports.get(e["league"],{}),generated,params["name"],VERSION) if e["sport"]=="football" else None
         c={**c,"home_mu":round(c["home_mu"],2),"away_mu":round(c["away_mu"],2),"margin_sd":round(c["margin_sd"],2),"total_sd":round(c["total_sd"],2)}
         n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
+        if builder_record:row["builder"]=builder_record
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
@@ -184,21 +211,23 @@ def main():
     # Explicit cancellation/postponement invalidates a research ticket, never
     # inferred from mere missing provider data.
     inactive=[e for e in observations if e.get("status")=="inactive"]
+    for r in ledger.values():
+        if not r.get("settled") and any(same_fixture(r,e) for e in inactive):
+            r.setdefault("inactive",{"observed_at":now_iso(),"reason":"Provider explicitly marked fixture inactive"})
     for p in parlays.values():
         if p.get("status") in ("pending","won"):
             if any(any(same_fixture(ledger.get(leg["event_key"],{}),e) for e in inactive) for leg in p["legs"]):
                 p["status"]="void"
-    stats=performance(ledger,parlays)
     daily_parlays=make_parlays(rows,day,parlays,active_keys)
-    cutoff=(today-dt.timedelta(days=90)).isoformat()
-    ledger={k:v for k,v in ledger.items() if local_day(v)>=cutoff}
-    parlays={k:v for k,v in parlays.items() if k[:10]>=cutoff}
+    daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
+    stats=performance(ledger,parlays)
+    archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,
+        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
-    write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)
+    write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)
     write_json(PUBLIC/"dashboard.json",report)
     print("Published:",len(rows),"forecasts;",len(missing),"unavailable;",stats["events_settled"],"settled.")
 if __name__=="__main__":main()

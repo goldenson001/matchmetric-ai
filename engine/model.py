@@ -5,7 +5,7 @@ from collections import defaultdict
 from statistics import mean, pstdev
 from .identity import family, team, moment
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PARAMS = [
     {"name": "balanced", "shrink": 6, "recent": 12, "h2h": .08},
     {"name": "recent", "shrink": 4, "recent": 7, "h2h": .06},
@@ -105,12 +105,15 @@ def context(e, history, params, as_of=None):
             "home_form":[{"opponent": x["away"] if x["_home_team"]==hteam else x["home"],"for":goals_for(x,hteam)[0],"against":goals_for(x,hteam)[1]} for x in home[-5:]],
             "away_form":[{"opponent": x["away"] if x["_home_team"]==ateam else x["home"],"for":goals_for(x,ateam)[0],"against":goals_for(x,ateam)[1]} for x in away[-5:]],
             "margin_sd":max(1,pstdev(margins)),"total_sd":max(1,pstdev(totals))}
-def football_markets(c, full=True, power=1.0):
+def football_score_matrix(c,power=1.0):
     # Last Poisson bucket is 15+; tails are tiny at clipped rates. Assign to 15 for bounded matrix.
     x=pmf(c["home_mu"],15); y=pmf(c["away_mu"],15)
     mat0=[(h,a,(p*q)**power) for h,p in enumerate(x) for a,q in enumerate(y)]
     mass=sum(p for h,a,p in mat0)
-    mat=[(h,a,p/mass) for h,a,p in mat0]
+    return [(h,a,p/mass) for h,a,p in mat0]
+
+def football_markets(c, full=True, power=1.0):
+    mat=football_score_matrix(c,power)
     prob=lambda f: sum(p for h,a,p in mat if f(h,a))
     H=prob(lambda h,a:h>a); D=prob(lambda h,a:h==a); A=1-H-D
     result=[market("result","Full-time result",[("home","Home win",H),("draw","Draw",D),("away","Away win",A)]),
@@ -209,7 +212,8 @@ def tune(history):
         base=scores[0]
         best=min([v for v in scores if v[3]>=30 and v[0]+.003<base[0]],key=lambda v:v[0],default=base)
         loss,n,params,training_events=best
-        hold=[]; hit=[]; by_market=defaultdict(list); baseline=[];groups_count=0
+        hold=[]; hit=[]; by_market=defaultdict(list); baseline=[];groups_count=0; builder_validation=defaultdict(list)
+        from .builder import probabilities, TEMPLATES, matches as combo_matches
         for e in holdout:
             pred=predict(e,items,params,False); old=predict(e,items,PARAMS[0],False)
             if not pred or not old:continue
@@ -220,6 +224,9 @@ def tune(history):
                 hold.append(v);baseline.append(bv)
                 top=max(m["outcomes"],key=lambda o:o["p"]); ok=top["id"]==y; hit.append(ok)
                 by_market[m["id"]].append((v,ok,top["p"]))
+            if e["sport"]=="football":
+                for k,p in probabilities(pred[0]).items():
+                    y=combo_matches(TEMPLATES[k],*score(e));builder_validation[k].append((p,y))
             full=predict(e,items,params,True)
             if full:
                 for m in full[1]:
@@ -233,6 +240,8 @@ def tune(history):
         report={"model":params["name"],"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
                 "brier":round(avg(hold,0),4) if hold else None,"baseline_brier":round(avg(baseline,0),4) if baseline else None,
                 "accuracy":round(avg(hit,0),4) if hit else None,"markets":market_reports,
+                "builder_markets":{k:{"n":len(v),"brier":round(avg([(p-y)**2 for p,y in v],0),4),
+                "observed":round(avg([y for p,y in v],0),4),"mean_probability":round(avg([p for p,y in v],0),4)} for k,v in builder_validation.items()},
                 "validation_end":training[-1]["start"] if training else None,"holdout_start":holdout[0]["start"] if holdout else None}
         models[league]=params;reports[league]=report
         for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report
