@@ -4,6 +4,7 @@ import datetime as dt
 import gzip,json,re,time,urllib.request,urllib.parse,urllib.error
 from zoneinfo import ZoneInfo
 from .model import event_key,valid
+from .identity import family, moment, same_fixture
 
 UTC=dt.timezone.utc
 TZ=ZoneInfo("Europe/Brussels")
@@ -25,7 +26,7 @@ LEAGUES=[
 ]
 def now_iso():return dt.datetime.now(UTC).isoformat(timespec="seconds")
 def iso_date(value):
-    return dt.datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(UTC).isoformat(timespec="seconds")
+    return moment(value).isoformat(timespec="seconds")
 def request(url,headers=None):
     """Bounded single-source request with gentle retries. No keys required."""
     old=None
@@ -51,7 +52,7 @@ def request(url,headers=None):
 def parse_score(v):
     try:
         # Never pass blank string, null or a scheduled score as a completed result.
-        if v is None or v=="":return None
+        if v is None or v=="" or isinstance(v,bool):return None
         n=float(v)
         if n<0 or not n.is_integer():return None
         return int(n)
@@ -88,21 +89,31 @@ def parse_event(event, league):
         detail=" ".join(str(status.get(k,"")) for k in ("name","description","detail","shortDetail")).lower()
         # Football full-time markets use regulation time only; reject extra time / shootout / abandoned fixtures.
         if sport=="football" and any(w in detail for w in ("penalt","aet","extra time","shootout","after extra")):return None
-        if status.get("completed") and status.get("state")=="post" and not any(w in detail for w in ("cancel","postpon","abandon","forfeit","suspend")):
+        if status.get("completed") is True and status.get("state")=="post" and not any(w in detail for w in ("cancel","postpon","abandon","forfeit","suspend")):
             hs,as_=parse_score(h.get("score")),parse_score(a.get("score"))
-            if hs is None or as_ is None:return None
+            if hs is None or as_ is None or (hs==as_ and sport not in ("football","american-football")):return None
+            if moment(start)>=dt.datetime.now(UTC):return None
             state="final"
-        elif status.get("state")=="pre" and not any(w in detail for w in ("cancel","postpon","abandon","suspend","tbd")):
+        elif status.get("state")=="pre" and not any(w in detail for w in ("cancel","postpon","abandon","suspend","tbd","forfeit")):
             hs=as_=None; state="scheduled"
+        elif any(w in detail for w in ("cancel","postpon","abandon","forfeit","suspend")):
+            hs=as_=None;state="inactive"
         else:return None
         home=h["team"];away=a["team"]
-        url=next((x.get("href") for x in event.get("links",[]) if x.get("href","").startswith("https://www.espn.")),None)
+        if not (home.get("id") and away.get("id") and home["id"]!=away["id"] and (home.get("displayName") or home.get("name")) and (away.get("displayName") or away.get("name"))):return None
+        url=next((x.get("href") for x in event.get("links",[]) if safe_url(x.get("href"),{"www.espn.com","www.espn.co.uk","espn.com"})),None)
         return {"id":str(event["id"]),"sport":sport,"league":code,"league_name":label,"start":start,"status":state,
             "home_id":str(home["id"]),"away_id":str(away["id"]),"home":home.get("displayName") or home.get("name"),
             "away":away.get("displayName") or away.get("name"),"home_score":hs,"away_score":as_,
             "source":"ESPN public scoreboard","source_url":url or f"{BASE}/{league[1]}/{code}/scoreboard",
-            "quote":extract_quote(c) if state=="scheduled" else None}
+            "quote":extract_quote(c) if state=="scheduled" else None,"neutral":c.get("neutralSite") is True}
     except (KeyError,IndexError,TypeError,ValueError):return None
+def safe_url(url,hosts):
+    if not isinstance(url,str):return False
+    try:
+        p=urllib.parse.urlsplit(url)
+        return p.scheme=="https" and p.hostname in hosts and not p.username and not p.password
+    except ValueError:return False
 def scoreboard(league,start,end):
     sport,category,code,label=league
     dates=start.strftime("%Y%m%d") if start==end else start.strftime("%Y%m%d")+"-"+end.strftime("%Y%m%d")
@@ -119,8 +130,12 @@ def get_news(league):
         title=a.get("headline")
         link=((a.get("links") or {}).get("web") or {}).get("href")
         published=a.get("published") or a.get("lastModified")
-        if title and link and link.startswith("https://") and published:
-            articles.append({"headline":str(title)[:200],"url":link,"published":published,"source":"ESPN news"})
+        if title and link and safe_url(link,{"www.espn.com","espn.com","www.espn.co.uk"}) and published:
+            try:
+                timestamp=moment(published)
+                if dt.datetime.now(UTC)-dt.timedelta(days=7)<=timestamp<=dt.datetime.now(UTC):
+                    articles.append({"headline":str(title)[:200],"url":link,"published":published,"source":"ESPN news"})
+            except (TypeError,ValueError):continue
     return articles
 def gather(history, today, queried=None):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
@@ -142,7 +157,7 @@ def gather(history, today, queried=None):
                     row["ok"]+=1;row["events"]+=len(result)
                     if d==today:row["today_ok"]=True
                     if count>=100 and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
-                    if d<yesterday:queried[league[2]+":"+d.isoformat()]=True
+                    if d<yesterday:queried[league[2]+":"+d.isoformat()]="capped" if count>=100 and "college" in league[2] else "complete"
                     for match in result:events[event_key(match)]=match
                 except Exception as ex:
                     row["errors"]+=1;row["last_error"]=str(ex)[:180]
@@ -158,7 +173,8 @@ def gather(history, today, queried=None):
         ("nhl","nhl:league","NHL","hockey",fetch_nhl),
     ]:
         n=sum(e["league"]==primary for e in saved.values())
-        if n>=100 and stats[primary]["today_ok"]:continue
+        # NHL canonical feed remains preferred once active; NBA only when primary history cold.
+        if primary=="nba" and n>=100 and stats[primary]["today_ok"]:continue
         row={"name":label+" (league schedule)","sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
         stats[code]=row
         try:
@@ -166,9 +182,16 @@ def gather(history, today, queried=None):
             real=[e for e in rows if valid(e)]
             row.update({"ok":1,"events":len(rows),"today_ok":True})
             if len(real)>=30 or any(e["league"]==code for e in saved.values()):
-                events={k:v for k,v in events.items() if v["league"]!=primary}
+                # Keep both raw final reports for audit; prefer league schedule for
+                # current fixtures, supplement quote/news with exact ESPN match.
+                espn_up=[v for v in events.values() if v["league"]==primary and v["status"]=="scheduled"]
+                events={k:v for k,v in events.items() if v["league"]!=primary or v["status"]!="scheduled"}
                 active.discard(primary)
-                for match in rows:events[event_key(match)]=match
+                for match in rows:
+                    if match["status"]=="scheduled":
+                        other=next((x for x in espn_up if same_fixture(match,x)),None)
+                        if other and other.get("quote"):match={**match,"quote":other["quote"]}
+                    events[event_key(match)]=match
             else:
                 row["last_error"]="League schedule returned insufficient historical finals; ESPN retained."
         except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
@@ -215,9 +238,9 @@ def gather(history, today, queried=None):
             for match in rows:events[event_key(match)]=match
         except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
     for k,e in events.items():
-        if valid(e):saved[k]=e
+        if valid(e) and moment(e["start"])<dt.datetime.now(UTC):saved[k]=e
     cutoff=today-dt.timedelta(days=365)
-    hist=sorted((e for e in saved.values() if cutoff.isoformat()<=e["start"][:10]<=today.isoformat()),key=lambda e:e["start"])
+    hist=sorted((e for e in saved.values() if cutoff.isoformat()<=e["start"][:10]<=today.isoformat() and moment(e["start"])<dt.datetime.now(UTC)),key=lambda e:e["start"])
     current=dt.datetime.now(UTC)
     upcoming=[e for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>current and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today]
     news={};active={e["league"] for e in upcoming}
@@ -228,11 +251,11 @@ def gather(history, today, queried=None):
             try:news[l[2]]=f.result()
             except Exception:news[l[2]]=[]
     queried={k:v for k,v in queried.items() if k[-10:]>=cutoff.isoformat()}
-    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news,queried
+    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news,queried,list(events.values())
 def match_news(e,news):
     names=[str(e[s]).lower().strip() for s in ("home","away")]
     out=[]
-    for n in news.get(e["league"],[]):
+    for n in news.get(family(e["league"]),[]):
         if any(len(s)>3 and s in n["headline"].lower() for s in names):out.append(n)
     return out[:5]
 
@@ -311,7 +334,7 @@ def fetch_nba(today,bootstrap):
                 if status==3 and (hs is None or as_ is None or hs==as_):continue
                 out.append({"id":str(gid),"sport":"basketball","league":"nba:league","league_name":"NBA","start":start,"status":"final" if status==3 else "scheduled",
                         "home_id":str(h["teamId"]),"away_id":str(a["teamId"]),"home":h["teamCity"]+" "+h["teamName"],"away":a["teamCity"]+" "+a["teamName"],
-                        "home_score":hs if status==3 else None,"away_score":as_ if status==3 else None,"source":"NBA public league schedule","source_url":url,"quote":None})
+                        "home_score":hs if status==3 else None,"away_score":as_ if status==3 else None,"source":"NBA public league schedule","source_url":url,"quote":None,"neutral":m.get("isNeutral") is True})
             except (TypeError,KeyError,ValueError):continue
     return out
 def fetch_nhl(today,bootstrap):

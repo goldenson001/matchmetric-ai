@@ -4,6 +4,7 @@ import gzip,json,os,re,tempfile,urllib.request
 from pathlib import Path
 from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
+from .identity import family, same_fixture, dedupe_finals, moment, signature
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -25,16 +26,25 @@ def settle(ledger,history):
     final={event_key(e):e for e in history if valid(e)}
     for k,row in ledger.items():
         e=final.get(k)
-        if not e or row.get("settled"):continue
-        # Same provider event, teams, fixture time; do not score a rescheduled fixture as original.
-        if (row["home_id"],row["away_id"],row["start"])!=(e["home_id"],e["away_id"],e["start"]):continue
-        h,a=score(e);row["settled"]={"home":h,"away":a,"settled_at":now_iso()}
+        if e and (row["home_id"],row["away_id"],row["start"])!=(e["home_id"],e["away_id"],e["start"]):continue
+        if not e:
+            # Alias only across different provider leagues with same competition,
+            # exact normalized team identities, kickoff within the tolerance.
+            candidates=[x for x in history if x["league"]!=row["league"] and valid(x) and same_fixture(row,x)]
+            if len(candidates)!=1:continue
+            e=candidates[0]
+        if moment(row.get("forecast_at",row["start"]))>=moment(row["start"]) and row.get("forecast_at"):continue
+        h,a=score(e);prior=row.get("settled")
+        if prior and (prior["home"],prior["away"])==(h,a):continue
+        if prior:
+            row.setdefault("settlement_corrections",[]).append(prior)
+        row["settled"]={"home":h,"away":a,"settled_at":now_iso(),"result_source":e.get("source"),"result_key":event_key(e)}
         for m in row["markets"]:
             y=actual(m,h,a)
             m["actual"]=y if y in {x["id"] for x in m["outcomes"]} else None
 def performance(ledger,parlays):
     out={"events_settled":0,"markets_settled":0,"correct_top":0,"brier":None,"accuracy":None,"buckets":[],"sports":{},"parlays_settled":0,"parlays_won":0}
-    loss=[]; bins=defaultdict(list); sports=defaultdict(lambda:{"n":0,"correct":0})
+    loss=[]; bins=defaultdict(list); sports=defaultdict(lambda:{"n":0,"correct":0});results=[];market_stats=defaultdict(list)
     for row in ledger.values():
         if not row.get("settled"):continue
         out["events_settled"]+=1
@@ -43,12 +53,17 @@ def performance(ledger,parlays):
             y=m["actual"]; top=max(m["outcomes"],key=lambda x:x["p"])
             ok=int(top["id"]==y);out["markets_settled"]+=1;out["correct_top"]+=ok
             v=brier(m,y)
-            if v is not None:loss.append(v)
+            if v is not None:loss.append(v);market_stats[m["id"] if not m.get("line") else m["id"].split("_")[0]].append((v,ok))
+            if m["id"]=="result" and v is not None:results.append((v,ok))
             bucket=min(9,int(top["p"]*10));bins[bucket].append((top["p"],ok))
             sports[row["sport"]]["n"]+=1;sports[row["sport"]]["correct"]+=ok
     out["accuracy"]=out["correct_top"]/out["markets_settled"] if out["markets_settled"] else None
     out["brier"]=sum(loss)/len(loss) if loss else None
     for b,x in sorted(bins.items()):out["buckets"].append({"range":f"{b*10}–{(b+1)*10}%","n":len(x),"predicted":sum(p for p,_ in x)/len(x),"observed":sum(y for _,y in x)/len(x)})
+    out["result_accuracy"]=sum(x[1] for x in results)/len(results) if results else None
+    out["result_brier"]=sum(x[0] for x in results)/len(results) if results else None
+    out["result_count"]=len(results)
+    out["market_breakdown"]={k:{"n":len(v),"brier":sum(x[0] for x in v)/len(v),"accuracy":sum(x[1] for x in v)/len(v)} for k,v in market_stats.items()}
     out["sports"]={k:{**v,"accuracy":v["correct"]/v["n"]} for k,v in sports.items()}
     for p in parlays.values():
         results=[]
@@ -56,30 +71,43 @@ def performance(ledger,parlays):
             r=ledger.get(leg["event_key"])
             m=next((m for m in r["markets"] if m["id"]==leg["market_id"]),None) if r else None
             if m and m.get("actual") is not None:results.append(m["actual"]==leg["outcome_id"])
+        if p.get("status")=="void":continue
         if len(results)==len(p["legs"]):
             p["status"]="won" if all(results) else "lost"
             out["parlays_settled"]+=1;out["parlays_won"]+=int(all(results))
+        elif any(x is False for x in results):
+            # One known losing leg is sufficient; missing later leg outcomes cannot rescue it.
+            p["status"]="lost";out["parlays_settled"]+=1
         else:p["status"]="pending"
     return out
 TIERS=[("conservative","Conservative",.85,1.001,2),("balanced","Balanced",.80,.85,3),("higher","Higher risk",.70,.80,3)]
-def make_parlays(rows,day,parlay_ledger):
+def make_parlays(rows,day,parlay_ledger,active_keys=None):
     choices=[]
     for r in rows:
-        if r.get("settled") or not r.get("markets") or r["start"]<=now_iso():continue
+        if r.get("settled") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
+        if active_keys is not None and r["key"] not in active_keys:continue
         if r.get("news_flag"):continue  # headline-based uncertainty gate, not a medical assertion
         c=r["context"]; rep=r["validation"]
-        if min(c["home_matches"],c["away_matches"])<7 or rep["holdout"]<15:continue
+        if min(c["home_matches"],c["away_matches"])<7 or rep.get("holdout_events",0)<20:continue
         allowed={"result","btts","dc_1X","dc_X2","dc_12","total_1.5","total_2.5","total_3.5"}
         for m in r["markets"]:
             if m["id"] not in allowed:continue
             # Non-football only winner is a common unambiguous market.
             if r["sport"]!="football" and m["id"]!="result":continue
+            # Only validated exact market families, not a pooled holdout count.
+            evidence=rep.get("markets",{}).get(m["id"])
+            if not evidence or evidence["n"]<20:continue
             o=max(m["outcomes"],key=lambda x:x["p"])
             # "Not double chance" duplicates result, don't select.
             if m["id"].startswith("dc_") and o["id"]!="yes":continue
-            q=(r.get("quote") or {}).get("prices",{}).get(o["id"]) if m["id"]=="result" else None
+            quote=r.get("quote") or {}
+            q=quote.get("prices",{}).get(o["id"]) if m["id"]=="result" else None
+            try:
+                if not q or not 1<q["decimal"]<=1000 or moment(now_iso())-moment(quote["observed_at"])>dt.timedelta(hours=2) or moment(quote["observed_at"])>moment(now_iso()):q=None
+            except (TypeError,KeyError,ValueError):q=None
+            if q:q={**q,"provider":quote["provider"],"observed_at":quote["observed_at"],"estimated_edge":round(o["p"]*q["decimal"]-1,4)}
             choices.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],"league":r["league_name"],"start":r["start"],
-                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q})
+                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":evidence["n"]})
     cards=[]
     for tier,label,low,high,n in TIERS:
         k=day+":"+tier
@@ -88,17 +116,19 @@ def make_parlays(rows,day,parlay_ledger):
         ranked=sorted([x for x in choices if low<=x["p"]<high],key=lambda x:(x["p"],bool(x["quote"])),reverse=True)
         picked=[];used=set()
         for x in ranked:
-            if x["event_key"] in used:continue
-            picked.append(x);used.add(x["event_key"])
+            # Different fixtures must not share a participant in the same sport/competition.
+            ident=tuple(x["fixture_signature"]); participants={(ident[0],ident[1],t) for t in ident[2:]}
+            if x["event_key"] in used or any(t in used for t in participants):continue
+            picked.append(x);used.add(x["event_key"]);used.update(participants)
             if len(picked)==n:break
         if len(picked)<2:
-            cards.append({"tier":tier,"label":label,"legs":[],"reason":"Not enough qualifying independent events. No parlay forced.","target_min":low,"target_max":min(high,1),"status":"unavailable"});continue
+            cards.append({"tier":tier,"label":label,"legs":[],"reason":"Not enough distinct eligible fixtures. No parlay forced.","target_min":low,"target_max":min(high,1),"status":"unavailable"});continue
         p=1.;price=1.;actual_prices=True
         for x in picked:
             p*=x["p"]
             if x["quote"]:price*=x["quote"]["decimal"]
             else:actual_prices=False
-        card={"tier":tier,"label":label,"legs":picked,"joint_estimate":p,"quoted_combined_decimal":round(price,3) if actual_prices else None,"target_min":low,"target_max":min(high,1),"generated_at":now_iso(),"date":day,"status":"pending"}
+        card={"tier":tier,"label":label,"legs":picked,"joint_estimate":p,"dependence_lower_bound":max(0,sum(x["p"] for x in picked)-len(picked)+1),"dependence_upper_bound":min(x["p"] for x in picked),"quoted_combined_decimal":round(price,3) if actual_prices and len({x["quote"]["provider"] for x in picked})==1 else None,"target_min":low,"target_max":min(high,1),"generated_at":now_iso(),"date":day,"status":"pending"}
         parlay_ledger[k]=card;cards.append(card)
     return cards
 def optional_ai(report):
@@ -120,43 +150,55 @@ def main():
     ledger=read_gz(STATE/"ledger.json.gz",{})
     parlays=read_gz(STATE/"parlays.json.gz",{})
     queried=read_gz(STATE/"queried.json.gz",{})
-    hist,upcoming,coverage,news,queried=gather(history,today,queried)
+    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried)
+    hist,integrity=dedupe_finals(raw_history)
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     models,reports=tune(hist)
     settle(ledger,hist)
     feedback=feedback_calibration(ledger)
-    rows=[];missing=[]
+    rows=[];missing=[];active_keys=set()
     for e in upcoming:
         key=event_key(e)
+        if key not in ledger:
+            # Preserve the original locked forecast across a source switch.
+            alias=next((k for k,r in ledger.items() if r["league"]!=e["league"] and same_fixture(r,e)),None)
+            if alias is not None:key=alias
         if key in ledger:
             r=ledger[key]
-            if (r["start"],r["home_id"],r["away_id"])==(e["start"],e["home_id"],e["away_id"]):
-                rows.append(r);continue
+            if (r["start"],r["home_id"],r["away_id"])==(e["start"],e["home_id"],e["away_id"]) or (r["league"]!=e["league"] and same_fixture(r,e)):
+                n=match_news(e,news);active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
-        params=models.get(e["league"],PARAMS[0]); power=feedback.get(e["sport"],{}).get("power",1.0); pr=predict(e,hist,params,power=power)
+        params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
         if not pr:
             missing.append({**e,"reason":"Insufficient settled league/team history for a responsible forecast."});continue
         # Forecasts created strictly before start (no hindsight writes).
         generated=now_iso()
-        if generated>=e["start"]:continue
+        if moment(generated)>=moment(e["start"]):continue
         c,markets=pr
         c={**c,"home_mu":round(c["home_mu"],2),"away_mu":round(c["away_mu"],2),"margin_sd":round(c["margin_sd"],2),"total_sd":round(c["total_sd"],2)}
-        n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
-        ledger[key]=row;rows.append(row)
+        n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
+        ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
-        if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append(r)
+        if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
     rows.sort(key=lambda e:e["start"])
+    # Explicit cancellation/postponement invalidates a research ticket, never
+    # inferred from mere missing provider data.
+    inactive=[e for e in observations if e.get("status")=="inactive"]
+    for p in parlays.values():
+        if p.get("status") in ("pending","won"):
+            if any(any(same_fixture(ledger.get(leg["event_key"],{}),e) for e in inactive) for leg in p["legs"]):
+                p["status"]="void"
     stats=performance(ledger,parlays)
-    daily_parlays=make_parlays(rows,day,parlays)
+    daily_parlays=make_parlays(rows,day,parlays,active_keys)
     cutoff=(today-dt.timedelta(days=90)).isoformat()
     ledger={k:v for k,v in ledger.items() if local_day(v)>=cutoff}
     parlays={k:v for k,v in parlays.items() if k[:10]>=cutoff}
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"historical_results":len(hist),"parlays":daily_parlays,
-        "performance":stats,"validation":reports,"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
+        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,
+        "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
-    write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",hist);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)
+    write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)
     write_json(PUBLIC/"dashboard.json",report)
     print("Published:",len(rows),"forecasts;",len(missing),"unavailable;",stats["events_settled"],"settled.")
 if __name__=="__main__":main()

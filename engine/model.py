@@ -3,13 +3,15 @@ import math
 import datetime as dt
 from collections import defaultdict
 from statistics import mean, pstdev
+from .identity import family, team, moment
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PARAMS = [
     {"name": "balanced", "shrink": 6, "recent": 12, "h2h": .08},
     {"name": "recent", "shrink": 4, "recent": 7, "h2h": .06},
     {"name": "conservative", "shrink": 12, "recent": 18, "h2h": .03},
     {"name": "h2h-aware", "shrink": 8, "recent": 14, "h2h": .18},
+    {"name": "opponent-adjusted", "shrink": 6, "recent": 18, "h2h": .04, "rating": True},
 ]
 def clip(x, a, b): return min(b,max(a,x))
 def avg(xs, fallback): return mean(xs) if xs else fallback
@@ -24,12 +26,13 @@ def event_key(e): return e["league"]+":"+e["id"]
 def score(e): return e.get("home_score"),e.get("away_score")
 def valid(e):
     h,a=score(e)
-    return e.get("status")=="final" and isinstance(h,(int,float)) and isinstance(a,(int,float)) and min(h,a)>=0
+    return (e.get("status")=="final" and type(h) is int and type(a) is int and min(h,a)>=0
+            and e.get("home_id")!=e.get("away_id") and (h!=a or e.get("sport") in ("football","american-football")))
 def team_games(events, team):
-    return [e for e in events if team in (e["home_id"],e["away_id"])]
+    return [e for e in events if team in (e["_home_team"],e["_away_team"])]
 def goals_for(e, team):
     h,a=score(e)
-    return (h,a) if e["home_id"]==team else (a,h)
+    return (h,a) if e["_home_team"]==team else (a,h)
 def market(key,label, outcomes, price=None):
     """Outcomes: list[(id, label, p)], normalized per mutually exclusive outcome group."""
     total=sum(max(0,p) for _,_,p in outcomes)
@@ -38,31 +41,59 @@ def binary(key,label,yes,no,p,line=None): return market(key,label,[("yes",yes,p)
 def weighted_stats(games,team,prior,shrink,n,venue=None):
     gs=games[-n:]
     # Recent form, exponentially decayed, empirical-Bayes shrinkage against league priors.
-    w=[.88**(len(gs)-1-i) * (1.25 if venue and (e["home_id"]==team)==(venue=="home") else 1) for i,e in enumerate(gs)]
+    w=[.88**(len(gs)-1-i) * (1.25 if venue and (e["_home_team"]==team)==(venue=="home") else 1) for i,e in enumerate(gs)]
     gf=sum(v*goals_for(e,team)[0] for v,e in zip(w,gs))
     ga=sum(v*goals_for(e,team)[1] for v,e in zip(w,gs))
     return (gf+shrink*prior)/(sum(w)+shrink),(ga+shrink*prior)/(sum(w)+shrink)
-def context(e, history, params):
-    cutoff=(dt.datetime.fromisoformat(e["start"])-dt.timedelta(hours=6)).isoformat()
-    hist=sorted((x for x in history if valid(x) and x["league"]==e["league"] and x["start"]<=cutoff),key=lambda x:x["start"])
-    home=team_games(hist,e["home_id"]); away=team_games(hist,e["away_id"])
+def opponent_adjusted(hist,hteam,ateam,havg,aavg,shrink,neutral):
+    """Ridge-shrunk alternating attack and defensive ratings over recent league results."""
+    obs=[]
+    for i,x in enumerate(hist[-700:]):
+        weight=.998**(min(len(hist),700)-1-i)
+        h,a=x["_home_team"],x["_away_team"]
+        hb,ab=(havg+aavg)/2,(havg+aavg)/2
+        if not x.get("neutral"):hb,ab=havg,aavg
+        obs.extend([(h,a,x["home_score"]-hb,weight),(a,h,x["away_score"]-ab,weight)])
+    attack=defaultdict(float); defense=defaultdict(float)
+    for _ in range(4):
+        sums=defaultdict(float);weights=defaultdict(float)
+        for t,o,y,w in obs:sums[t]+=w*(y-defense[o]);weights[t]+=w
+        attack=defaultdict(float,{t:sums[t]/(weights[t]+shrink) for t in sums})
+        sums=defaultdict(float);weights=defaultdict(float)
+        for t,o,y,w in obs:sums[o]+=w*(y-attack[t]);weights[o]+=w
+        defense=defaultdict(float,{t:sums[t]/(weights[t]+shrink) for t in sums})
+    if neutral:havg=aavg=(havg+aavg)/2
+    return havg+attack[hteam]+defense[ateam],aavg+attack[ateam]+defense[hteam]
+def context(e, history, params, as_of=None):
+    kickoff=moment(e["start"])
+    cutoff=min(kickoff,moment(as_of) if as_of else kickoff)-dt.timedelta(hours=6)
+    # Backtests assume scores become available six hours after kickoff; live use
+    # only already retrieved finals and the forecast's actual timestamp.
+    hist=sorted(({**x,"_home_team":team(x,"home"),"_away_team":team(x,"away")} for x in history if valid(x)
+                  and family(x["league"])==family(e["league"]) and moment(x["start"])<=cutoff),key=lambda x:x["start"])
+    hteam,ateam=team(e,"home"),team(e,"away")
+    home=team_games(hist,hteam); away=team_games(hist,ateam)
     if len(hist)<20 or min(len(home),len(away))<4: return None
     freshness=45 if e["sport"] in ("football","american-football") else 30
-    latest=(dt.datetime.fromisoformat(e["start"])-dt.timedelta(days=freshness)).isoformat()
+    latest=(kickoff-dt.timedelta(days=freshness)).isoformat()
     if home[-1]["start"]<latest or away[-1]["start"]<latest:return None
     h_avg=avg([x["home_score"] for x in hist[-300:]],1.5)
     a_avg=avg([x["away_score"] for x in hist[-300:]],1.2)
     prior=max(.15,(h_avg+a_avg)/2)
-    hs,hd=weighted_stats(home,e["home_id"],prior,params["shrink"],params["recent"],"home")
-    aws,ad=weighted_stats(away,e["away_id"],prior,params["shrink"],params["recent"],"away")
+    hs,hd=weighted_stats(home,hteam,prior,params["shrink"],params["recent"],"home")
+    aws,ad=weighted_stats(away,ateam,prior,params["shrink"],params["recent"],"away")
     # Blend offense and opposition defense, use observed league home advantage.
     mu_h=(hs+ad)/2+(h_avg-a_avg)/2
     mu_a=(aws+hd)/2-(h_avg-a_avg)/2
-    h2h=[x for x in home if e["away_id"] in (x["home_id"],x["away_id"])][-5:]
+    if params.get("rating"):
+        mu_h,mu_a=opponent_adjusted(hist,hteam,ateam,h_avg,a_avg,params["shrink"],e.get("neutral") is True)
+    elif e.get("neutral") is True:
+        mu_h-=(h_avg-a_avg)/2;mu_a+=(h_avg-a_avg)/2
+    h2h=[x for x in home if ateam in (x["_home_team"],x["_away_team"])][-5:]
     if h2h:
         w=params["h2h"]*min(1,len(h2h)/3)
-        hf=avg([goals_for(x,e["home_id"])[0] for x in h2h],mu_h)
-        af=avg([goals_for(x,e["away_id"])[0] for x in h2h],mu_a)
+        hf=avg([goals_for(x,hteam)[0] for x in h2h],mu_h)
+        af=avg([goals_for(x,ateam)[0] for x in h2h],mu_a)
         mu_h=mu_h*(1-w)+hf*w; mu_a=mu_a*(1-w)+af*w
     sport=e["sport"]
     bounds={"football":(.15,5.5),"basketball":(40,170),"hockey":(.25,8),"baseball":(.35,15),"american-football":(2,60)}
@@ -71,8 +102,8 @@ def context(e, history, params):
     totals=[x["home_score"]+x["away_score"] for x in hist[-300:]]
     return {"home_mu":mu_h,"away_mu":mu_a,"home_matches":len(home),"away_matches":len(away),
             "league_matches":len(hist),"h2h_count":len(h2h),"h2h":[{"date":x["start"][:10],"home":x["home"],"away":x["away"],"home_score":x["home_score"],"away_score":x["away_score"]} for x in h2h],
-            "home_form":[{"opponent": x["away"] if x["home_id"]==e["home_id"] else x["home"],"for":goals_for(x,e["home_id"])[0],"against":goals_for(x,e["home_id"])[1]} for x in home[-5:]],
-            "away_form":[{"opponent": x["away"] if x["home_id"]==e["away_id"] else x["home"],"for":goals_for(x,e["away_id"])[0],"against":goals_for(x,e["away_id"])[1]} for x in away[-5:]],
+            "home_form":[{"opponent": x["away"] if x["_home_team"]==hteam else x["home"],"for":goals_for(x,hteam)[0],"against":goals_for(x,hteam)[1]} for x in home[-5:]],
+            "away_form":[{"opponent": x["away"] if x["_home_team"]==ateam else x["home"],"for":goals_for(x,ateam)[0],"against":goals_for(x,ateam)[1]} for x in away[-5:]],
             "margin_sd":max(1,pstdev(margins)),"total_sd":max(1,pstdev(totals))}
 def football_markets(c, full=True, power=1.0):
     # Last Poisson bucket is 15+; tails are tiny at clipped rates. Assign to 15 for bounded matrix.
@@ -112,6 +143,12 @@ def other_markets(c,e,full=True,power=1.0):
         p=home/(home+away) if home+away else .5
         result=[market("result","Game winner (incl. overtime)",[("home","Home win",p),("away","Away win",1-p)])]
     if not full:return result
+    def spread_over(line):
+        q=normal_over(-line,margin,c["margin_sd"])
+        if e["sport"]=="american-football":return q
+        # Winner market conditions on non-ties. The same distribution must be
+        # used for any spread, excluding the zero-margin mass.
+        return clip((q-(draw if line>.0 else 0))/(1-draw),0,1)
     midpoint=math.floor(total)+.5
     lines=[midpoint]
     offsets={"basketball":(5,10),"hockey":(1,2),"baseball":(1,2),"american-football":(3,7)}[e["sport"]]
@@ -119,14 +156,14 @@ def other_markets(c,e,full=True,power=1.0):
     for line in lines:result.append(binary("total_"+str(line),f"Projected total {line}",f"Over {line}",f"Under {line}",normal_over(line,total,c["total_sd"]),line))
     base=math.floor(-margin)+.5
     for line in sorted({base,base-offsets[0],base+offsets[0],base-offsets[1],base+offsets[1]}):
-        result.append(binary("spread_"+str(line),f"Projected home spread {line:+g}",f"Home {line:+g}",f"Away {-line:+g}",normal_over(-line,margin,c["margin_sd"]),line))
+        result.append(binary("spread_"+str(line),f"Projected home spread {line:+g}",f"Home {line:+g}",f"Away {-line:+g}",spread_over(line),line))
     for side in ("home","away"):
         line=math.floor(c[side+"_mu"])+.5
         sd=math.sqrt(c["margin_sd"]**2+c["total_sd"]**2)/2
         result.append(binary(f"{side}_points_{line}",f"Projected {side} team total {line}",f"Over {line}",f"Under {line}",normal_over(line,c[side+"_mu"],sd),line))
     return result
-def predict(e,history,params,full=True,power=1.0):
-    c=context(e,history,params)
+def predict(e,history,params,full=True,power=1.0,as_of=None):
+    c=context(e,history,params,as_of)
     if c is None:return None
     return c, football_markets(c,full,power) if e["sport"]=="football" else other_markets(c,e,full,power)
 def actual(m,h,a):
@@ -144,53 +181,82 @@ def actual(m,h,a):
 def brier(m,y):
     if y not in [o["id"] for o in m["outcomes"]]:return None
     return sum((o["p"]-(1 if o["id"]==y else 0))**2 for o in m["outcomes"])/len(m["outcomes"])
+def split_time(items,ratio=.78,gap_hours=6):
+    """Partition by kickoff timestamp, purge boundary and group simultaneous fixtures."""
+    if len(items)<45:return [],[]
+    split=moment(items[int(len(items)*ratio)]["start"])
+    train=[x for x in items if moment(x["start"])<=split-dt.timedelta(hours=gap_hours)]
+    test=[x for x in items if moment(x["start"])>=split]
+    return train[-160:],test[-200:]
+
 def tune(history):
-    """Walk-forward chronological validation. Select on calibration segment; report untouched test."""
     groups=defaultdict(list)
-    for e in sorted((e for e in history if valid(e)),key=lambda e:e["start"]):groups[e["league"]].append(e)
-    models={}; reports={}
+    for e in sorted((e for e in history if valid(e)),key=lambda e:(e["start"],event_key(e))):groups[family(e["league"])].append(e)
+    models={};reports={}
     for league,items in groups.items():
-        # Bound cost and maintain an untouched chronological validation portion.
-        if len(items)<45:
-            models[league]=PARAMS[0]; reports[league]={"model":"balanced","validation":0,"holdout":0,"brier":None};continue
-        cutoff=max(25,int(len(items)*.78)); first=max(25,cutoff-160)
-        # Ensure selection uses enough training, no future event may enter its own features.
+        training,holdout=split_time(items)
         scores=[]
         for p in PARAMS:
-            loss=[]
-            for e in items[first:cutoff]:
+            loss=[]; event_count=0
+            for e in training:
                 pred=predict(e,items,p,False)
                 if pred:
+                    event_count+=1
                     for m in pred[1]:
                         v=brier(m,actual(m,*score(e)))
                         if v is not None:loss.append(v)
-            scores.append((avg(loss,1),len(loss),p))
-        loss,n,best=min(scores,key=lambda a:a[0]) if max(x[1] for x in scores)>=15 else (None,0,PARAMS[0])
-        hold=[]; hit=[]
-        for e in items[cutoff:][-200:]:
-            pred=predict(e,items,best,False)
-            if pred:
-                for m in pred[1]:
-                    y=actual(m,*score(e)); v=brier(m,y)
-                    if v is None:continue
-                    hold.append(v); hit.append(max(m["outcomes"],key=lambda o:o["p"])["id"]==y)
-        models[league]=best;reports[league]={"model":best["name"],"validation":n,"holdout":len(hold),"brier":round(avg(hold,0),4) if hold else None,"accuracy":round(avg(hit,0),4) if hit else None}
+            scores.append((avg(loss,1),len(loss),p,event_count))
+        base=scores[0]
+        best=min([v for v in scores if v[3]>=30 and v[0]+.003<base[0]],key=lambda v:v[0],default=base)
+        loss,n,params,training_events=best
+        hold=[]; hit=[]; by_market=defaultdict(list); baseline=[];groups_count=0
+        for e in holdout:
+            pred=predict(e,items,params,False); old=predict(e,items,PARAMS[0],False)
+            if not pred or not old:continue
+            groups_count+=1
+            for m,base in zip(pred[1],old[1]):
+                y=actual(m,*score(e));v=brier(m,y);bv=brier(base,y)
+                if v is None or bv is None:continue
+                hold.append(v);baseline.append(bv)
+                top=max(m["outcomes"],key=lambda o:o["p"]); ok=top["id"]==y; hit.append(ok)
+                by_market[m["id"]].append((v,ok,top["p"]))
+            full=predict(e,items,params,True)
+            if full:
+                for m in full[1]:
+                    if m["id"] not in {"dc_1X","dc_X2","dc_12","total_1.5","total_3.5"}:continue
+                    y=actual(m,*score(e));v=brier(m,y)
+                    if v is not None:
+                        top=max(m["outcomes"],key=lambda o:o["p"]);by_market[m["id"]].append((v,top["id"]==y,top["p"]))
+        market_reports={k:{"n":len(vals),"brier":round(avg([x[0] for x in vals],0),4),
+                            "accuracy":round(avg([x[1] for x in vals],0),4),
+                            "mean_confidence":round(avg([x[2] for x in vals],0),4)} for k,vals in by_market.items()}
+        report={"model":params["name"],"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
+                "brier":round(avg(hold,0),4) if hold else None,"baseline_brier":round(avg(baseline,0),4) if baseline else None,
+                "accuracy":round(avg(hit,0),4) if hit else None,"markets":market_reports,
+                "validation_end":training[-1]["start"] if training else None,"holdout_start":holdout[0]["start"] if holdout else None}
+        models[league]=params;reports[league]=report
+        for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report
     return models,reports
 
 def feedback_calibration(ledger):
     """Learn a bounded distribution adjustment from actual locked forecasts, not fabricated feedback.
-    Tune on an earlier segment, require improvement on a later holdout before using non-default power.
+    Select using earlier data only; separately report the later holdout without tuning on it.
     Football recalibrates the score matrix jointly to preserve coherent overlapping markets.
     """
     sports=defaultdict(list)
     for r in ledger.values():
-        if r.get("settled") and r.get("context"):sports[r["sport"]].append(r)
+        if r.get("settled") and r.get("context"):sports[family(r["league"])].append(r)
     result={}
-    for sport,rows in sports.items():
-        rows=sorted(rows,key=lambda r:r["forecast_at"])[-500:]
+    for league,rows in sports.items():
+        sport=rows[0]["sport"]
+        rows=sorted(rows,key=lambda r:r["start"])[-500:]
         if len(rows)<60:
-            result[sport]={"power":1.0,"samples":len(rows),"holdout":0,"improved":False};continue
-        cut=int(len(rows)*.75)
+            result[league]={"power":1.0,"samples":len(rows),"holdout":0,"improved":False};continue
+        boundary=moment(rows[int(len(rows)*.75)]["start"])
+        train=[r for r in rows if moment(r["start"])<=boundary-dt.timedelta(hours=6)]
+        test=[r for r in rows if moment(r["start"])>=boundary]
+        if len(train)<40 or len(test)<12:
+            result[league]={"power":1.0,"samples":len(rows),"holdout":0,"improved":False};continue
         def loss(part,power):
             values=[]
             for r in part:
@@ -200,10 +266,10 @@ def feedback_calibration(ledger):
                     n=brier(m,actual(m,h,a))
                     if n is not None:values.append(n)
             return avg(values,1.0)
-        baseline=loss(rows[cut:],1.0)
-        chosen=min((.7,.85,1.0,1.15,1.3),key=lambda power:loss(rows[:cut],power))
-        changed=loss(rows[cut:],chosen)
-        improving=chosen!=1.0 and changed+0.002<baseline
-        result[sport]={"power":chosen if improving else 1.0,"samples":len(rows),"holdout":len(rows)-cut,
-                       "baseline_brier":round(baseline,4),"candidate_brier":round(changed,4),"improved":improving}
+        baseline=loss(test,1.0)
+        chosen=min((.7,.85,1.0,1.15,1.3),key=lambda power:loss(train,power)+.002*abs(power-1))
+        improving=chosen!=1.0 and loss(train,chosen)+0.002<loss(train,1.0)
+        changed=loss(test,chosen if improving else 1.0)
+        result[league]={"power":chosen if improving else 1.0,"samples":len(rows),"holdout":len(test),
+                       "baseline_brier":round(baseline,4),"candidate_brier":round(changed,4),"improved":improving,"holdout_improved":changed<baseline}
     return result
