@@ -46,7 +46,7 @@ def quote_for(fixture,events,now):
     return None
 
 def request_sport(sport,key):
-    url="https://api.the-odds-api.com/v4/sports/"+sport+"/odds?"+urllib.parse.urlencode({"apiKey":key,"regions":"eu","markets":"h2h","oddsFormat":"decimal"})
+    url="https://api.the-odds-api.com/v4/sports/"+sport+"/odds?"+urllib.parse.urlencode({"apiKey":key,"regions":"us" if sport.startswith(("basketball_","icehockey_","baseball_","americanfootball_")) else "eu","markets":"h2h","oddsFormat":"decimal"})
     # No retry or URL/error logging; key never leaves the runner's secret environment.
     with urllib.request.urlopen(url,timeout=15) as response:
         raw=response.read(5_000_001)
@@ -56,12 +56,18 @@ def request_sport(sport,key):
         remaining=response.headers.get("x-requests-remaining")
         return data,int(remaining) if remaining is not None else None
 
+def trusted_quote(fixture,now):
+    try:
+        q=fixture["quote"];seen=moment(q["observed_at"])
+        return dt.timedelta(0)<=moment(now)-seen<=dt.timedelta(hours=2)
+    except (KeyError,ValueError,TypeError,AttributeError):return False
+
 def supplement(fixtures,state,persist,now=None):
     if os.environ.get("ENABLE_FREE_ODDS")!="true" or not os.environ.get("THE_ODDS_API_KEY"):
         return {"status":"not_configured","requests":0,"matched":0}
     now=now or now_iso();month=now[:7]
     if state.get("month")!=month:state.clear();state.update({"month":month,"requests":0})
-    counts=Counter(SPORTS.get(family(e["league"])) for e in fixtures if not e.get("quote"))
+    counts=Counter(SPORTS.get(family(e["league"])) for e in fixtures if not trusted_quote(e,now))
     counts.pop(None,None)
     requests=matched=0;status="ok"
     for sport,_ in counts.most_common(RUN_LIMIT):
@@ -73,9 +79,9 @@ def supplement(fixtures,state,persist,now=None):
             if remaining is None:status="quota_header_missing";break
             state["remaining"]=remaining;persist(state)
         except Exception:
-            status="unavailable";break
+            status="partial";continue
         for e in fixtures:
-            if e.get("quote") or SPORTS.get(family(e["league"]))!=sport:continue
+            if trusted_quote(e,now) or SPORTS.get(family(e["league"]))!=sport:continue
             q=quote_for(e,rows,now)
             if q:e["quote"]=q;matched+=1
     return {"status":status,"requests":requests,"matched":matched,"month_requests":state.get("requests",0),"local_month_limit":MONTHLY_LIMIT,"remaining":state.get("remaining")}

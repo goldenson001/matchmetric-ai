@@ -55,7 +55,7 @@ def select_tickets(rows,day,ledger,active_keys,now):
     options=[]
     for r in rows:
         b=r.get("builder")
-        if not b or b.get("calibration_power",1.0)!=1.0 or r["key"] not in active_keys or r.get("settled") or r.get("news_flag"):continue
+        if not b or b.get("calibration_power",1.0)!=1.0 or r["key"] not in active_keys or r.get("settled") or r.get("inactive") or r.get("news_flag"):continue
         if moment(now)>=moment(r["start"]) or moment(b["forecast_at"])>=moment(r["start"]):continue
         if min(b["context"]["home_matches"],b["context"]["away_matches"])<7:continue
         for c in b["combinations"]:

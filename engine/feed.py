@@ -75,7 +75,7 @@ def extract_quote(c):
             val=(p.get("close") or {}).get("odds") if isinstance(p.get("close"),dict) else p.get("odds")
             dec=decimal(val)
             if dec:prices[s]={"decimal":dec,"american":val}
-        if provider and prices:return {"provider":provider,"prices":prices,"observed_at":now_iso(),"market":"result","note":"Provider-reported price; may not be current or available in your region."}
+        if provider and prices:return {"provider":provider,"prices":prices,"observed_at":None,"retrieved_at":now_iso(),"market":"result","note":"Provider-reported price; source update timestamp unknown."}
     return None
 def parse_event(event, league):
     sport,_,code,label=league

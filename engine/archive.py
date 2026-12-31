@@ -48,3 +48,21 @@ def publish(state,public,matches,tickets):
     write(public/"archive"/"index.json",{"schema":1,"days":index,"total_matches":len(matches),"total_parlays":len(tickets)})
     return {"days":len(index),"matches":len(matches),"parlays":len(tickets),
             "published_bytes":sum(p.stat().st_size for p in (public/"archive").glob("*.json*"))}
+
+
+def record_quote(row,quote):
+    """Retain forecast-associated, timestamped Odds API observations, not bulk feed data.
+    Source permits retention and analytical application use; do not archive raw API responses.
+    """
+    from .identity import moment
+    if not quote or not str(quote.get("provider","")).endswith(" via The Odds API"):return
+    try:
+        seen=moment(quote["observed_at"]);retrieved=moment(quote["retrieved_at"])
+        if not seen<=retrieved<moment(row["start"]) or retrieved-seen>dt.timedelta(hours=2):return
+        if not quote.get("prices"):return
+        entry={k:quote[k] for k in ("provider","market","prices","observed_at","retrieved_at")}
+        observations=row.setdefault("quote_observations",[])
+        # Repeated retrieval of identical source update does not add a new observation.
+        if not any((o["provider"],o["observed_at"],o["prices"])==(entry["provider"],entry["observed_at"],entry["prices"]) for o in observations):
+            observations.append(entry)
+    except (KeyError,ValueError,TypeError):return

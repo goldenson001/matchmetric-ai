@@ -192,7 +192,8 @@ def split_time(items,ratio=.78,gap_hours=6):
     test=[x for x in items if moment(x["start"])>=split]
     return train[-160:],test[-200:]
 
-def tune(history):
+def tune(history,research=None):
+    research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])}
     groups=defaultdict(list)
     for e in sorted((e for e in history if valid(e)),key=lambda e:(e["start"],event_key(e))):groups[family(e["league"])].append(e)
     models={};reports={}
@@ -211,6 +212,20 @@ def tune(history):
             scores.append((avg(loss,1),len(loss),p,event_count))
         base=scores[0]
         best=min([v for v in scores if v[3]>=30 and v[0]+.003<base[0]],key=lambda v:v[0],default=base)
+        candidate=best[2]["name"]; gate="baseline"
+        if best[2]!=PARAMS[0]:
+            paired=[]
+            for e in holdout:
+                new=predict(e,items,best[2],False);old=predict(e,items,PARAMS[0],False)
+                if new and old:
+                    y=actual(new[1][0],*score(e))
+                    paired.append((brier(new[1][0],y),brier(old[1][0],y)))
+            external=research.get(league)
+            passed=len(paired)>=40 and avg([x[0] for x in paired],1)+.002<avg([x[1] for x in paired],0)
+            if external and (not external.get("research_gate_passed") or external.get("candidate")!=candidate):
+                passed=False;gate="research_not_confirmed"
+            else:gate="accepted" if passed else "holdout_not_improved"
+            if not passed:best=base
         loss,n,params,training_events=best
         hold=[]; hit=[]; by_market=defaultdict(list); baseline=[];groups_count=0; builder_validation=defaultdict(list)
         from .builder import probabilities, TEMPLATES, matches as combo_matches
@@ -237,7 +252,7 @@ def tune(history):
         market_reports={k:{"n":len(vals),"brier":round(avg([x[0] for x in vals],0),4),
                             "accuracy":round(avg([x[1] for x in vals],0),4),
                             "mean_confidence":round(avg([x[2] for x in vals],0),4)} for k,vals in by_market.items()}
-        report={"model":params["name"],"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
+        report={"model":params["name"],"candidate":candidate,"promotion_gate":gate,"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
                 "brier":round(avg(hold,0),4) if hold else None,"baseline_brier":round(avg(baseline,0),4) if baseline else None,
                 "accuracy":round(avg(hit,0),4) if hit else None,"markets":market_reports,
                 "builder_markets":{k:{"n":len(v),"brier":round(avg([(p-y)**2 for p,y in v],0),4),
@@ -279,6 +294,7 @@ def feedback_calibration(ledger):
         chosen=min((.7,.85,1.0,1.15,1.3),key=lambda power:loss(train,power)+.002*abs(power-1))
         improving=chosen!=1.0 and loss(train,chosen)+0.002<loss(train,1.0)
         changed=loss(test,chosen if improving else 1.0)
-        result[league]={"power":chosen if improving else 1.0,"samples":len(rows),"holdout":len(test),
-                       "baseline_brier":round(baseline,4),"candidate_brier":round(changed,4),"improved":improving,"holdout_improved":changed<baseline}
+        accepted=improving and len(test)>=20 and changed+.002<baseline
+        result[league]={"power":chosen if accepted else 1.0,"samples":len(rows),"holdout":len(test),
+                       "baseline_brier":round(baseline,4),"candidate_brier":round(changed,4),"improved":accepted,"holdout_improved":changed<baseline}
     return result

@@ -8,6 +8,7 @@ ALIASES={"nhl:league":"nhl","nba:league":"nba","of:en.1":"eng.1","of:en.2":"eng.
          "of:es.1":"esp.1","of:it.1":"ita.1","of:fr.1":"fra.1","of:nl.1":"ned.1","of:pt.1":"por.1"}
 def family(league):return ALIASES.get(league,league)
 def moment(s):
+    if not isinstance(s,str):raise ValueError("Timestamp required")
     v=dt.datetime.fromisoformat(s.replace("Z","+00:00"))
     if v.tzinfo is None:raise ValueError("Timezone required")
     return v.astimezone(UTC)

@@ -18,6 +18,9 @@ def write_gz(path,data):
     # Deterministic gzip metadata; replace atomically. No deleted data on provider failure.
     raw=json.dumps(data,ensure_ascii=False,separators=(",",":"),sort_keys=True).encode()
     tmp=path.with_suffix(".tmp");tmp.write_bytes(gzip.compress(raw,mtime=0));tmp.replace(path)
+def read_json(path,default):
+    try:return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:return default
 def write_json(path,data):
     tmp=path.with_suffix(".tmp");tmp.write_text(json.dumps(data,ensure_ascii=False,separators=(",",":")),encoding="utf-8");tmp.replace(path)
 def local_day(e):return dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date().isoformat()
@@ -59,7 +62,7 @@ def performance(ledger,parlays):
             y=m["actual"]; top=max(m["outcomes"],key=lambda x:x["p"])
             ok=int(top["id"]==y);out["markets_settled"]+=1;out["correct_top"]+=ok
             v=brier(m,y)
-            if v is not None:loss.append(v);market_stats[m["id"] if not m.get("line") else m["id"].split("_")[0]].append((v,ok))
+            if v is not None:loss.append(v);market_stats[row["sport"]+":"+m["id"]].append((v,ok))
             if m["id"]=="result" and v is not None:results.append((v,ok))
             bucket=min(9,int(top["p"]*10));bins[bucket].append((top["p"],ok))
             sports[row["sport"]]["n"]+=1;sports[row["sport"]]["correct"]+=ok
@@ -100,7 +103,7 @@ TIERS=[("conservative","Conservative",.85,1.001,2),("balanced","Balanced",.80,.8
 def make_parlays(rows,day,parlay_ledger,active_keys=None):
     choices=[]
     for r in rows:
-        if r.get("settled") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
+        if r.get("settled") or r.get("inactive") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
         if active_keys is not None and r["key"] not in active_keys:continue
         if r.get("news_flag"):continue  # headline-based uncertainty gate, not a medical assertion
         c=r["context"]; rep=r["validation"]
@@ -170,7 +173,9 @@ def main():
     odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
     hist,integrity=dedupe_finals(raw_history)
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
-    models,reports=tune(hist)
+    research=read_json(PUBLIC/"research.json",{})
+    corpus=read_json(PUBLIC/"historical.json",{})
+    models,reports=tune(hist,research)
     settle(ledger,hist)
     feedback=feedback_calibration(ledger)
     rows=[];missing=[];active_keys=set()
@@ -191,7 +196,7 @@ def main():
                     generated=now_iso();pr=predict(e,hist,params,False,power=power,as_of=generated)
                     if pr and moment(now_iso())<moment(e["start"]):
                         r["builder"]=builder.build_forecast(pr[0],power,reports.get(e["league"],{}),generated,params["name"],VERSION)
-                n=match_news(e,news);active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
+                n=match_news(e,news);archive.record_quote(r,e.get("quote"));active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
         if not pr:
@@ -204,6 +209,7 @@ def main():
         c={**c,"home_mu":round(c["home_mu"],2),"away_mu":round(c["away_mu"],2),"margin_sd":round(c["margin_sd"],2),"total_sd":round(c["total_sd"],2)}
         n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
         if builder_record:row["builder"]=builder_record
+        archive.record_quote(row,e.get("quote"))
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append({**r,"current_fixture_verified":False})
@@ -214,6 +220,7 @@ def main():
     for r in ledger.values():
         if not r.get("settled") and any(same_fixture(r,e) for e in inactive):
             r.setdefault("inactive",{"observed_at":now_iso(),"reason":"Provider explicitly marked fixture inactive"})
+            active_keys.discard(r["key"])
     for p in parlays.values():
         if p.get("status") in ("pending","won"):
             if any(any(same_fixture(ledger.get(leg["event_key"],{}),e) for e in inactive) for leg in p["legs"]):
@@ -224,7 +231,7 @@ def main():
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"archive":archive_info,"free_odds":odds_status,
-        "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
+        "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
     write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)
