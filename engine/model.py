@@ -203,7 +203,13 @@ def split_time(items,ratio=.78,gap_hours=6):
 def tune(history,research=None,multisport=None,euro_odds=None):
     research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])} if (research or {}).get("engine_version")==VERSION else {}
     other=(multisport or {}).get("leagues",{}) if (multisport or {}).get("model_version")==VERSION else {}
-    euro=(euro_odds or {}).get("leagues",{}) if (euro_odds or {}).get("status")=="verified" and (euro_odds or {}).get("model_version")==VERSION else {}
+    raw_euro=(euro_odds or {}).get("leagues",{}) if (euro_odds or {}).get("status")=="verified" and (euro_odds or {}).get("model_version")==VERSION else {}
+    euro={}
+    for k,v in raw_euro.items():
+        try:
+            age=(dt.datetime.now(dt.timezone.utc).date()-dt.date.fromisoformat(v["test_last_date"])).days
+            if 2<=age<=730:euro[k]=v
+        except (KeyError,ValueError,TypeError):continue
     groups=defaultdict(list)
     for e in sorted((e for e in history if valid(e)),key=lambda e:(e["start"],event_key(e))):groups[family(e["league"])].append(e)
     models={};reports={}

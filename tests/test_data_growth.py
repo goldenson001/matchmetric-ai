@@ -27,3 +27,11 @@ class EuropeanResearchTests(unittest.TestCase):
   b=io.StringIO();w=csv.DictWriter(b,fieldnames=r);w.writeheader();w.writerows([r,{**r,"match_api_id":"124","decided":"awarded"},{**r,"match_api_id":"125","season":"2026/2027"}])
   groups,n,excluded=parse(b.getvalue().encode());self.assertEqual(n,3);self.assertEqual(len(groups["eng.1"]),1);self.assertEqual(excluded["not_regular_regulation"],1)
   self.assertAlmostEqual(sum(groups["eng.1"][0]["market"].values()),1.)
+class OddsCoverageTests(unittest.TestCase):
+ def test_football_slot_and_existing_quota(self):
+  from engine import free_odds as F
+  from collections import Counter
+  self.assertEqual(F.SPORTS["ksa.1"],"soccer_saudi_arabia_pro_league")
+  c=Counter({"basketball_wncaab":50,"basketball_ncaab":35,"icehockey_nhl":5,"soccer_saudi_arabia_pro_league":3})
+  self.assertEqual(F.sport_order(c,True),["soccer_saudi_arabia_pro_league","basketball_wncaab","basketball_ncaab"])
+  self.assertEqual(F.sport_order(c,False),["basketball_wncaab","basketball_ncaab","icehockey_nhl"])

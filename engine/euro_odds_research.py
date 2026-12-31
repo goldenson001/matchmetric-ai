@@ -9,7 +9,7 @@ from .run import PUBLIC, read_json, write_json
 REPO="https://huggingface.co/datasets/minmaxxxer/european-soccer-database-2016-2026"
 REV="7eb7b9436e3594b5096b41a9eacaffcbc2fb0eb1"
 SHA="8ecc6eee4685b6af63c283f002364db8d45f5454bf0bce6a821f55e2b2154333"
-METHOD=1
+METHOD=2
 LEAGUES={"1":"bel.1","1729":"eng.1","4769":"fra.1","7809":"ol:bl1","10257":"ita.1",
          "13274":"ned.1","15722":"pol.1","17642":"por.1","19694":"sco.1","21518":"esp.1","24558":"sui.1"}
 def download():
@@ -70,7 +70,7 @@ def analyze(raw):
                 rank[key].append(("yes",pr,y))
         if not test:continue
         n=len(test);use_alt=len(dev[0])>=100 and mean(dev[1])+.002<mean(dev[0])
-        reports[league]={"n":n,"development_n":len(dev[0]),"development_brier":[mean(v) for v in dev],"candidate":M.PARAMS[-1 if use_alt else 0]["name"],
+        reports[league]={"n":n,"test_last_date":max(e["start"][:10] for e in items if e["season"]=="2025/2026"),"development_n":len(dev[0]),"development_brier":[mean(v) for v in dev],"candidate":M.PARAMS[-1 if use_alt else 0]["name"],
                         **{k:mean([x[i] for x in test]) for i,k in enumerate(("balanced_brier","candidate_brier","market_brier","balanced_accuracy","candidate_accuracy","market_accuracy"))},
                         "combinations":{k:{"n":len(v),"brier":mean([(p-y)**2 for p,y in v]),"observed":mean([y for _,y in v]),"mean_probability":mean([p for p,_ in v]),"bins":summarize(rank[k])} for k,v in combo.items()}}
     n=sum(v["n"] for v in reports.values())

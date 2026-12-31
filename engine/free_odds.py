@@ -12,6 +12,7 @@ SPORTS={"eng.1":"soccer_epl","eng.2":"soccer_efl_champ","esp.1":"soccer_spain_la
         "ita.1":"soccer_italy_serie_a","fra.1":"soccer_france_ligue_one","ned.1":"soccer_netherlands_eredivisie",
         "por.1":"soccer_portugal_primeira_liga","ol:bl1":"soccer_germany_bundesliga","ol:bl2":"soccer_germany_bundesliga2",
         "uefa.champions":"soccer_uefa_champs_league","uefa.europa":"soccer_uefa_europa_league",
+        "ksa.1":"soccer_saudi_arabia_pro_league","bel.1":"soccer_belgium_first_div","sco.1":"soccer_spl","tur.1":"soccer_turkey_super_league","usa.1":"soccer_usa_mls","wnba":"basketball_wnba",
         "nba":"basketball_nba","nhl":"icehockey_nhl","mlb":"baseball_mlb","nfl":"americanfootball_nfl",
         "mens-college-basketball":"basketball_ncaab","womens-college-basketball":"basketball_wncaab"}
 MONTHLY_LIMIT=350
@@ -98,6 +99,13 @@ def trusted_quote(fixture,now):
         return dt.timedelta(0)<=moment(now)-seen<=dt.timedelta(hours=2)
     except (KeyError,ValueError,TypeError,AttributeError):return False
 
+def sport_order(counts,extra_due):
+    ranked=[s for s,_ in counts.most_common()]
+    if extra_due:
+        football=next((s for s in ranked if s.startswith("soccer_")),None)
+        if football:ranked=[football]+[s for s in ranked if s!=football]
+    return ranked[:RUN_LIMIT]
+
 def supplement(fixtures,state,persist,now=None):
     if os.environ.get("ENABLE_FREE_ODDS")!="true" or not os.environ.get("THE_ODDS_API_KEY"):
         return {"status":"not_configured","requests":0,"matched":0}
@@ -106,7 +114,7 @@ def supplement(fixtures,state,persist,now=None):
     counts=Counter(SPORTS.get(family(e["league"])) for e in fixtures if not trusted_quote(e,now))
     counts.pop(None,None)
     requests=matched=additional=0;status="ok";event_candidates=[]
-    for sport,_ in counts.most_common(RUN_LIMIT):
+    for sport in sport_order(counts,state.get("extra_day")!=now[:10]):
         if state.get("requests",0)>=MONTHLY_LIMIT or state.get("remaining",500)<=25:
             status="quota_guard";break
         state["requests"]=state.get("requests",0)+1;persist(state);requests+=1
