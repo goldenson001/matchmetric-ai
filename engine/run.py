@@ -4,7 +4,7 @@ import gzip,json,os,re,tempfile,urllib.request
 from pathlib import Path
 from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
-from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score
+from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
 
 ROOT=Path(__file__).resolve().parents[1]
 STATE=ROOT/"state"; PUBLIC=ROOT/"site"/"data"
@@ -123,6 +123,7 @@ def main():
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     models,reports=tune(hist)
     settle(ledger,hist)
+    feedback=feedback_calibration(ledger)
     rows=[];missing=[]
     for e in upcoming:
         key=event_key(e)
@@ -131,7 +132,7 @@ def main():
             if (r["start"],r["home_id"],r["away_id"])==(e["start"],e["home_id"],e["away_id"]):
                 rows.append(r);continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
-        params=models.get(e["league"],PARAMS[0]); pr=predict(e,hist,params)
+        params=models.get(e["league"],PARAMS[0]); power=feedback.get(e["sport"],{}).get("power",1.0); pr=predict(e,hist,params,power=power)
         if not pr:
             missing.append({**e,"reason":"Insufficient settled league/team history for a responsible forecast."});continue
         # Forecasts created strictly before start (no hindsight writes).
@@ -139,7 +140,7 @@ def main():
         if generated>=e["start"]:continue
         c,markets=pr
         c={**c,"home_mu":round(c["home_mu"],2),"away_mu":round(c["away_mu"],2),"margin_sd":round(c["margin_sd"],2),"total_sd":round(c["total_sd"],2)}
-        n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"context":c,"markets":markets,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
+        n=match_news(e,news);row={**e,"key":key,"forecast_at":generated,"model":params["name"],"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
         ledger[key]=row;rows.append(row)
     for k,r in ledger.items():
         if local_day(r)==day and not any(x["key"]==k for x in rows):rows.append(r)
@@ -151,7 +152,7 @@ def main():
     parlays={k:v for k,v in parlays.items() if k[:10]>=cutoff}
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"historical_results":len(hist),"parlays":daily_parlays,
-        "performance":stats,"validation":reports,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
+        "performance":stats,"validation":reports,"feedback_calibration":feedback,"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)
     write_gz(STATE/"history.json.gz",hist);write_gz(STATE/"ledger.json.gz",ledger);write_gz(STATE/"parlays.json.gz",parlays)

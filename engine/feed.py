@@ -10,7 +10,7 @@ TZ=ZoneInfo("Europe/Brussels")
 BASE="https://site.api.espn.com/apis/site/v2/sports"
 LEAGUES=[
  ("football","soccer","eng.1","Premier League"),("football","soccer","eng.2","Championship"),
- ("football","soccer","esp.1","La Liga"),("football","soccer","ger.1","Bundesliga"),
+ ("football","soccer","esp.1","La Liga"),
  ("football","soccer","ita.1","Serie A"),("football","soccer","fra.1","Ligue 1"),
  ("football","soccer","ned.1","Eredivisie"),("football","soccer","bel.1","Belgian Pro League"),
  ("football","soccer","por.1","Primeira Liga"),("football","soccer","sco.1","Scottish Premiership"),
@@ -38,7 +38,10 @@ def request(url,headers=None):
                 return json.loads(raw)
         except (OSError,ValueError,urllib.error.HTTPError) as ex:
             old=ex
-            if isinstance(ex,urllib.error.HTTPError) and ex.code in (401,403,404,429):break
+            if isinstance(ex,urllib.error.HTTPError) and ex.code in (400,401,403,404,429):
+                detail=ex.read(350).decode("utf-8","replace").replace("\n"," ")
+                old=RuntimeError(f"HTTP {ex.code}: {detail[:180]}")
+                break
             if attempt==0:time.sleep(.7)
     raise RuntimeError(f"{type(old).__name__}: {str(old)[:120]}")
 def parse_score(v):
@@ -99,7 +102,7 @@ def parse_event(event, league):
 def scoreboard(league,start,end):
     sport,category,code,label=league
     dates=start.strftime("%Y%m%d") if start==end else start.strftime("%Y%m%d")+"-"+end.strftime("%Y%m%d")
-    url=f"{BASE}/{category}/{code}/scoreboard?"+urllib.parse.urlencode({"dates":dates,"limit":1000,"groups":50} if "college" in code else {"dates":dates,"limit":1000})
+    url=f"{BASE}/{category}/{code}/scoreboard?"+urllib.parse.urlencode({"dates":dates,"limit":100,"groups":50} if "college" in code else {"dates":dates})
     result=request(url)
     if not isinstance(result.get("events"),list):raise RuntimeError("scoreboard did not return events list")
     events=[e for x in result["events"] if (e:=parse_event(x,league)) is not None]
@@ -120,7 +123,22 @@ def gather(history, today, bootstrap_days=84):
     saved={event_key(e):e for e in history if valid(e)}
     league_counts={l[2]:sum(e["league"]==l[2] for e in saved.values()) for l in LEAGUES}
     jobs=[]
+    # Verify a minimal endpoint for each sport before sending many historical requests.
+    groups={}
+    for l in LEAGUES:groups.setdefault(l[0],l)
+    provider_errors={}
+    with cf.ThreadPoolExecutor(max_workers=4) as pool:
+        probes={pool.submit(scoreboard,l,today,today):s for s,l in groups.items()}
+        for f in cf.as_completed(probes):
+            s=probes[f]
+            try:
+                f.result()
+                print("ESPN minimal request OK:",s,flush=True)
+            except Exception as ex:
+                provider_errors[s]=str(ex)[:220]
+                print("ESPN minimal request failed:",s,provider_errors[s],flush=True)
     for league in LEAGUES:
+        if league[0] in provider_errors:continue
         # A league with no games in the recent window may be in off-season; bootstrap only once per state.
         coverage=bootstrap_days if not history else 4
         if league_counts[league[2]]<20 and dt.date.today().day==1:coverage=bootstrap_days
@@ -131,6 +149,9 @@ def gather(history, today, bootstrap_days=84):
             jobs.append((league,start,end))
             start=end+dt.timedelta(days=1)
     events={};stats={l[2]:{"name":l[3],"sport":l[0],"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False} for l in LEAGUES}
+    for l in LEAGUES:
+        if l[0] in provider_errors:
+            stats[l[2]]["errors"]=1;stats[l[2]]["last_error"]=provider_errors[l[0]]
     with cf.ThreadPoolExecutor(max_workers=4) as pool:
         future={pool.submit(scoreboard,*j):j for j in jobs}
         for f in cf.as_completed(future):
@@ -139,10 +160,48 @@ def gather(history, today, bootstrap_days=84):
                 result,url,count=f.result()
                 row["ok"]+=1; row["events"]+=len(result)
                 if s<=today<=e:row["today_ok"]=True
-                if count>=1000:row["last_error"]="Provider response capped; coverage incomplete"
+                if count>=100 and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
                 for match in result:events[event_key(match)]=match
             except Exception as ex:
                 row["errors"]+=1; row["last_error"]=str(ex)[:180]
+                # Date-window errors do not imply the single-day endpoint is unavailable.
+                if s<=today<=e and s!=e:
+                    try:
+                        fallback,url,count=scoreboard(league,today,today)
+                        row["ok"]+=1;row["today_ok"]=True;row["events"]+=len(fallback)
+                        for match in fallback:events[event_key(match)]=match
+                    except Exception as ex2:row["last_error"]=str(ex2)[:180]
+    # OpenLigaDB is the canonical provider for German leagues to avoid duplicates.
+    for league in OPEN_LEAGUES:
+        sport,code,label=league; stats[code]={"name":label,"sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+        try:
+            rows=fetch_openliga(league,today)
+            stats[code].update({"ok":1,"events":len(rows),"today_ok":True})
+            for match in rows:events[event_key(match)]=match
+        except Exception as ex:
+            stats[code].update({"errors":1,"last_error":str(ex)[:180]})
+            print("OpenLigaDB error:",code,str(ex)[:180],flush=True)
+    # Independent provider fallbacks: only use them when the primary league did not report.
+    for primary,code,label,zone in OPENFOOTBALL:
+        if stats.get(primary,{}).get("today_ok"):continue
+        row={"name":label+" (openfootball)","sport":"football","ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+        stats[code]=row
+        try:
+            rows=fetch_openfootball(code,label,zone,today)
+            row.update({"ok":1,"events":len(rows),"today_ok":True})
+            for match in rows:events[event_key(match)]=match
+        except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
+    fallback_functions=[("nba","nba:league","NBA","basketball",fetch_nba),
+                        ("nhl","nhl:league","NHL","hockey",fetch_nhl)]
+    for primary,code,label,sport,fun in fallback_functions:
+        if stats.get(primary,{}).get("today_ok"):continue
+        row={"name":label+" (league schedule)","sport":sport,"ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+        stats[code]=row
+        try:
+            rows=fun(today,not any(e["league"]==code for e in saved.values()))
+            row.update({"ok":1,"events":len(rows),"today_ok":True})
+            for match in rows:events[event_key(match)]=match
+        except Exception as ex:row.update({"errors":1,"last_error":str(ex)[:180]})
     for k,e in events.items():
         if valid(e):saved[k]=e
     # Keep one rolling year to retain useful H2H and bound storage. Exclude future-dated finals.
@@ -165,3 +224,102 @@ def match_news(e,news):
     for n in news.get(e["league"],[]):
         if any(len(s)>3 and s in n["headline"].lower() for s in names):out.append(n)
     return out[:5]
+
+OPEN_LEAGUES=[("football","ol:bl1","Bundesliga"),("football","ol:bl2","2. Bundesliga"),("football","ol:bl3","3. Liga")]
+def fetch_openliga(league,today):
+    sport,code,label=league
+    season=today.year if today.month>=7 else today.year-1
+    url=f"https://api.openligadb.de/getmatchdata/{code.split(':')[1]}/{season}"
+    data=request(url)
+    if not isinstance(data,list):raise RuntimeError("Unexpected OpenLigaDB response")
+    out=[]
+    for m in data:
+        try:
+            home=m["team1"];away=m["team2"]
+            start=m["matchDateTimeUTC"]
+            if not start.endswith("Z") and "+" not in start[10:]:start+="Z"
+            start=iso_date(start)
+            finished=m.get("matchIsFinished") is True
+            results=[x for x in m.get("matchResults",[]) if x.get("resultTypeID")==2]
+            if finished:
+                if len(results)!=1:continue
+                h=parse_score(results[0].get("pointsTeam1"));a=parse_score(results[0].get("pointsTeam2"))
+                if h is None or a is None:continue
+            else:h=a=None
+            out.append({"id":str(m["matchID"]),"sport":sport,"league":code,"league_name":label,"start":start,"status":"final" if finished else "scheduled",
+                        "home_id":str(home["teamId"]),"away_id":str(away["teamId"]),"home":home["teamName"],"away":away["teamName"],
+                        "home_score":h,"away_score":a,"source":"OpenLigaDB (ODbL 1.0)","source_url":f"https://api.openligadb.de/getmatchdata/{m['matchID']}","quote":None})
+        except (TypeError,KeyError,ValueError):continue
+    return out
+
+
+OPENFOOTBALL=[
+ ("eng.1","of:en.1","Premier League","Europe/London"),
+ ("eng.2","of:en.2","Championship","Europe/London"),
+ ("esp.1","of:es.1","La Liga","Europe/Madrid"),
+ ("ita.1","of:it.1","Serie A","Europe/Rome"),
+ ("fra.1","of:fr.1","Ligue 1","Europe/Paris"),
+ ("ned.1","of:nl.1","Eredivisie","Europe/Amsterdam"),
+ ("por.1","of:pt.1","Primeira Liga","Europe/Lisbon"),
+]
+def fetch_openfootball(code,label,zone,today):
+    import hashlib
+    start_year=today.year if today.month>=7 else today.year-1
+    season=f"{start_year}-{str(start_year+1)[-2:]}"
+    url=f"https://raw.githubusercontent.com/openfootball/football.json/master/{season}/{code.split(':')[1]}.json"
+    data=request(url)
+    if not isinstance(data.get("matches"),list):raise RuntimeError("Unexpected openfootball data")
+    out=[]
+    for m in data["matches"]:
+        try:
+            h,a=m["team1"],m["team2"]
+            ft=(m.get("score") or {}).get("ft")
+            final=isinstance(ft,list) and len(ft)==2 and all(isinstance(v,int) and v>=0 for v in ft)
+            # Do not publish a scheduled kickoff without an explicit time.
+            if not m.get("time"):continue
+            local=dt.datetime.fromisoformat(m["date"]+"T"+m["time"]).replace(tzinfo=ZoneInfo(zone))
+            start=local.astimezone(UTC).isoformat(timespec="seconds")
+            identity=hashlib.sha256((season+"|"+h+"|"+a).encode()).hexdigest()[:20]
+            out.append({"id":identity,"sport":"football","league":code,"league_name":label,"start":start,"status":"final" if final else "scheduled",
+                        "home_id":h,"away_id":a,"home":h,"away":a,"home_score":ft[0] if final else None,"away_score":ft[1] if final else None,
+                        "source":"openfootball public-domain schedule","source_url":f"https://github.com/openfootball/football.json/blob/master/{season}/{code.split(':')[1]}.json","quote":None})
+        except (ValueError,TypeError,KeyError):continue
+    return out
+def fetch_nba(today,bootstrap):
+    url="https://cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json"
+    d=request(url); dates=d["leagueSchedule"]["gameDates"];out=[]
+    for day in dates:
+        for m in day.get("games",[]):
+            try:
+                status=m["gameStatus"]; gid=m["gameId"]
+                if status not in (1,3) or not str(gid).startswith(("002","004","006")):continue
+                h,a=m["homeTeam"],m["awayTeam"]
+                if not h.get("teamId") or not a.get("teamId"):continue
+                start=iso_date(m["gameDateTimeUTC"])
+                hs,as_=parse_score(h.get("score")),parse_score(a.get("score"))
+                if status==3 and (hs is None or as_ is None or hs==as_):continue
+                out.append({"id":str(gid),"sport":"basketball","league":"nba:league","league_name":"NBA","start":start,"status":"final" if status==3 else "scheduled",
+                        "home_id":str(h["teamId"]),"away_id":str(a["teamId"]),"home":h["teamCity"]+" "+h["teamName"],"away":a["teamCity"]+" "+a["teamName"],
+                        "home_score":hs if status==3 else None,"away_score":as_ if status==3 else None,"source":"NBA public league schedule","source_url":url,"quote":None})
+            except (TypeError,KeyError,ValueError):continue
+    return out
+def fetch_nhl(today,bootstrap):
+    start=today-dt.timedelta(days=84 if bootstrap else 7);out=[]
+    while start<=today:
+        url=f"https://api-web.nhle.com/v1/schedule/{start.isoformat()}"
+        d=request(url)
+        for day in d["gameWeek"]:
+            for m in day.get("games",[]):
+                try:
+                    state=m["gameState"]
+                    if state not in ("OFF","FINAL","FUT","PRE") or m.get("gameType") not in (2,3) or m.get("gameScheduleState","OK")!="OK":continue
+                    final=state in ("OFF","FINAL");h,a=m["homeTeam"],m["awayTeam"]
+                    hs,as_=parse_score(h.get("score")),parse_score(a.get("score"))
+                    if final and (hs is None or as_ is None or hs==as_):continue
+                    hm=h.get("placeName",{}).get("default",h.get("abbrev",""))+" "+h.get("commonName",{}).get("default","")
+                    am=a.get("placeName",{}).get("default",a.get("abbrev",""))+" "+a.get("commonName",{}).get("default","")
+                    out.append({"id":str(m["id"]),"sport":"hockey","league":"nhl:league","league_name":"NHL","start":iso_date(m["startTimeUTC"]),"status":"final" if final else "scheduled",
+                               "home_id":str(h["id"]),"away_id":str(a["id"]),"home":hm.strip(),"away":am.strip(),"home_score":hs if final else None,"away_score":as_ if final else None,"source":"NHL public league schedule","source_url":url,"quote":None})
+                except (TypeError,KeyError,ValueError):continue
+        start+=dt.timedelta(days=7)
+    return out

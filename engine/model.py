@@ -47,6 +47,9 @@ def context(e, history, params):
     hist=sorted((x for x in history if valid(x) and x["league"]==e["league"] and x["start"]<=cutoff),key=lambda x:x["start"])
     home=team_games(hist,e["home_id"]); away=team_games(hist,e["away_id"])
     if len(hist)<20 or min(len(home),len(away))<4: return None
+    freshness=45 if e["sport"] in ("football","american-football") else 30
+    latest=(dt.datetime.fromisoformat(e["start"])-dt.timedelta(days=freshness)).isoformat()
+    if home[-1]["start"]<latest or away[-1]["start"]<latest:return None
     h_avg=avg([x["home_score"] for x in hist[-300:]],1.5)
     a_avg=avg([x["away_score"] for x in hist[-300:]],1.2)
     prior=max(.15,(h_avg+a_avg)/2)
@@ -71,10 +74,12 @@ def context(e, history, params):
             "home_form":[{"opponent": x["away"] if x["home_id"]==e["home_id"] else x["home"],"for":goals_for(x,e["home_id"])[0],"against":goals_for(x,e["home_id"])[1]} for x in home[-5:]],
             "away_form":[{"opponent": x["away"] if x["home_id"]==e["away_id"] else x["home"],"for":goals_for(x,e["away_id"])[0],"against":goals_for(x,e["away_id"])[1]} for x in away[-5:]],
             "margin_sd":max(1,pstdev(margins)),"total_sd":max(1,pstdev(totals))}
-def football_markets(c, full=True):
+def football_markets(c, full=True, power=1.0):
     # Last Poisson bucket is 15+; tails are tiny at clipped rates. Assign to 15 for bounded matrix.
     x=pmf(c["home_mu"],15); y=pmf(c["away_mu"],15)
-    mat=[(h,a,p*q) for h,p in enumerate(x) for a,q in enumerate(y)]
+    mat0=[(h,a,(p*q)**power) for h,p in enumerate(x) for a,q in enumerate(y)]
+    mass=sum(p for h,a,p in mat0)
+    mat=[(h,a,p/mass) for h,a,p in mat0]
     prob=lambda f: sum(p for h,a,p in mat if f(h,a))
     H=prob(lambda h,a:h>a); D=prob(lambda h,a:h==a); A=1-H-D
     result=[market("result","Full-time result",[("home","Home win",H),("draw","Draw",D),("away","Away win",A)]),
@@ -95,7 +100,8 @@ def football_markets(c, full=True):
     result.append(market("result_btts","Result & both teams to score",[(s+"_"+b,s.title()+" / BTTS "+b,prob(lambda h,a,s=s,b=b:("home" if h>a else "away" if h<a else "draw")==s and ("yes" if min(h,a)>0 else "no")==b)) for s in ("home","draw","away") for b in ("yes","no")]))
     result.append(market("correct_score","Correct score",[(f"{h}-{a}",f"{h}–{a}",prob(lambda x,y,h=h,a=a:x==h and y==a)) for h in range(6) for a in range(6)]+[("other","All other scorelines",prob(lambda h,a:max(h,a)>5))]))
     return result
-def other_markets(c,e,full=True):
+def other_markets(c,e,full=True,power=1.0):
+    c={**c,"margin_sd":c["margin_sd"]/math.sqrt(power),"total_sd":c["total_sd"]/math.sqrt(power)}
     margin=c["home_mu"]-c["away_mu"]; total=c["home_mu"]+c["away_mu"]
     # Continuity-corrected normal approximation; no fake sportsbook lines.
     draw=max(0,cdf((.5-margin)/c["margin_sd"])-cdf((-.5-margin)/c["margin_sd"]))
@@ -119,10 +125,10 @@ def other_markets(c,e,full=True):
         sd=math.sqrt(c["margin_sd"]**2+c["total_sd"]**2)/2
         result.append(binary(f"{side}_points_{line}",f"Projected {side} team total {line}",f"Over {line}",f"Under {line}",normal_over(line,c[side+"_mu"],sd),line))
     return result
-def predict(e,history,params,full=True):
+def predict(e,history,params,full=True,power=1.0):
     c=context(e,history,params)
     if c is None:return None
-    return c, football_markets(c,full) if e["sport"]=="football" else other_markets(c,e,full)
+    return c, football_markets(c,full,power) if e["sport"]=="football" else other_markets(c,e,full,power)
 def actual(m,h,a):
     k=m["id"]; line=m.get("line")
     if k=="result":return "home" if h>a else "away" if h<a else "draw"
@@ -170,3 +176,34 @@ def tune(history):
                     hold.append(v); hit.append(max(m["outcomes"],key=lambda o:o["p"])["id"]==y)
         models[league]=best;reports[league]={"model":best["name"],"validation":n,"holdout":len(hold),"brier":round(avg(hold,0),4) if hold else None,"accuracy":round(avg(hit,0),4) if hit else None}
     return models,reports
+
+def feedback_calibration(ledger):
+    """Learn a bounded distribution adjustment from actual locked forecasts, not fabricated feedback.
+    Tune on an earlier segment, require improvement on a later holdout before using non-default power.
+    Football recalibrates the score matrix jointly to preserve coherent overlapping markets.
+    """
+    sports=defaultdict(list)
+    for r in ledger.values():
+        if r.get("settled") and r.get("context"):sports[r["sport"]].append(r)
+    result={}
+    for sport,rows in sports.items():
+        rows=sorted(rows,key=lambda r:r["forecast_at"])[-500:]
+        if len(rows)<60:
+            result[sport]={"power":1.0,"samples":len(rows),"holdout":0,"improved":False};continue
+        cut=int(len(rows)*.75)
+        def loss(part,power):
+            values=[]
+            for r in part:
+                c=r["context"]; h=r["settled"]["home"];a=r["settled"]["away"]
+                ms=football_markets(c,False,power) if sport=="football" else other_markets(c,r,False,power)
+                for m in ms:
+                    n=brier(m,actual(m,h,a))
+                    if n is not None:values.append(n)
+            return avg(values,1.0)
+        baseline=loss(rows[cut:],1.0)
+        chosen=min((.7,.85,1.0,1.15,1.3),key=lambda power:loss(rows[:cut],power))
+        changed=loss(rows[cut:],chosen)
+        improving=chosen!=1.0 and changed+0.002<baseline
+        result[sport]={"power":chosen if improving else 1.0,"samples":len(rows),"holdout":len(rows)-cut,
+                       "baseline_brier":round(baseline,4),"candidate_brier":round(changed,4),"improved":improving}
+    return result
