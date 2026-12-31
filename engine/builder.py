@@ -5,6 +5,7 @@ from collections import defaultdict
 from functools import lru_cache
 from .evidence import qualify
 from .identity import family, moment, signature
+from .tickets import compose
 
 # Each definition is a fixed, auditable binary event; no logically redundant
 # pairs such as BTTS yes + over 1.5, or contradictory combinations.
@@ -21,6 +22,39 @@ for m,o,label in BASES:
         TEMPLATES[key]=[{"market_id":m,"outcome_id":o,"label":label},
                         {"market_id":m2,"outcome_id":o2,"label":label2,**({"line":line} if line is not None else {})}]
 
+# Requested explicit combinations (existing template IDs remain immutable).
+TEMPLATES["dc_12:yes+btts:yes"]=[{"market_id":"dc_12","outcome_id":"yes","label":"Either team wins"},{"market_id":"btts","outcome_id":"yes","label":"BTTS yes"}]
+TEMPLATES["btts:yes+total_2.5:yes"]=[{"market_id":"btts","outcome_id":"yes","label":"BTTS yes"},{"market_id":"total_2.5","outcome_id":"yes","label":"Over 2.5 goals","line":2.5}]
+WIN_KEYS={"result:home+btts:yes","result:away+btts:yes"}
+DC_KEYS={"dc_1X:yes+btts:yes","dc_X2:yes+btts:yes","dc_12:yes+btts:yes"}
+OVER_KEYS={"btts:yes+total_2.5:yes"}
+def extend_forecast(row,now):
+    """Derive only new outcomes from the original frozen distribution, before kickoff.
+    Missing legacy evidence remains missing, and these derived outcomes cannot qualify."""
+    b=row.get("builder")
+    if not b or row.get("settled") or row.get("inactive") or moment(now)>=moment(row["start"]):return
+    existing={c["id"] for c in b["combinations"]}
+    if existing>=TEMPLATES.keys():return
+    for k,p in probabilities(b["context"],b.get("calibration_power",1.0)).items():
+        if k not in existing:b["combinations"].append({"id":k,"components":TEMPLATES[k],"p":round(p,6),"fair_decimal":round(1/p,3) if p else None,"validation":{},"derived_at":now})
+def refresh_evidence(row,report,now):
+    """Attach separately timestamped historical evidence, never rewrite locked forecasts."""
+    if row.get("settled") or row.get("inactive") or moment(now)>=moment(row["start"]):return
+    def merge(old,new):
+        return {**old,**{k:new[k] for k in ("historical_confidence_bins","historical_source") if k in new}}
+    if row.get("model")==report.get("model") and row.get("calibration_power",1.0)==1.0:
+        base=row.get("validation",{})
+        extra=report.get("markets",{})
+        row["eligibility_validation"]={**base,"markets":{k:merge(base.get("markets",{}).get(k,{}),extra.get(k,{})) for k in set(base.get("markets",{}))|set(extra)},"assessed_at":now}
+    b=row.get("builder")
+    if not b or b.get("model")!=report.get("model") or b.get("calibration_power",1.0)!=1.0:return
+    for c in b["combinations"]:
+        extra=report.get("builder_markets",{}).get(c["id"],{})
+        if "historical_confidence_bins" in extra:
+            c["eligibility_validation"]=merge(c.get("validation",{}),extra)
+            c["eligibility_assessed_at"]=now
+            c["qualification"]=qualify(c["eligibility_validation"],"yes",c["p"])
+        else:c["qualification"]=qualify(c.get("validation",{}),"yes",c["p"])
 def matches(components,h,a):
     from .model import actual
     return all(actual({"id":c["market_id"],"line":c.get("line")},h,a)==c["outcome_id"] for c in components)
@@ -42,7 +76,7 @@ def build_forecast(context,power,report,generated,model_name,version):
     for key,p in probabilities(context,power).items():
         evidence=report.get("builder_markets",{}).get(key,{})
         data.append({"id":key,"components":TEMPLATES[key],"p":round(p,6),
-                     "fair_decimal":round(1/p,3) if p>0 else None,"validation":evidence})
+                     "fair_decimal":round(1/p,3) if p>0 else None,"validation":evidence,"qualification":qualify(evidence,"yes",round(p,6)) if power==1.0 else None})
     return {"forecast_at":generated,"model":model_name,"model_version":version,"calibration_power":power,
             "context":{k:context[k] for k in ("home_mu","away_mu","home_matches","away_matches")},
             "combinations":data}
@@ -52,7 +86,7 @@ def settle_forecast(row,h,a):
     for combo in row["builder"]["combinations"]:
         combo["actual"]=matches(combo["components"],h,a)
 
-def select_tickets(rows,day,ledger,active_keys,now):
+def candidates(rows,active_keys,now):
     options=[]
     for r in rows:
         b=r.get("builder")
@@ -60,8 +94,8 @@ def select_tickets(rows,day,ledger,active_keys,now):
         if moment(now)>=moment(r["start"]) or moment(b["forecast_at"])>=moment(r["start"]):continue
         if min(b["context"]["home_matches"],b["context"]["away_matches"])<7:continue
         for c in b["combinations"]:
-            evidence=c["validation"]
-            if evidence.get("n",0)<20 or c["id"]=="result:draw+total_1.5:yes":continue
+            evidence=c.get("eligibility_validation",c["validation"])
+            if c["id"]=="result:draw+total_1.5:yes":continue
             gate=qualify(evidence,"yes",c["p"])
             if not gate:continue
             options.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],
@@ -70,35 +104,19 @@ def select_tickets(rows,day,ledger,active_keys,now):
                 "components":c["components"],"p":c["p"],"fair_decimal":c["fair_decimal"],"quote":None,
                 "holdout_events":gate["n"],"historical_success":gate["observed"],"qualification":gate,
                 "fixture_signature":signature(r),"forecast_at":b["forecast_at"]})
-    cards=[]
-    for tier,label,low,high in (("conservative","Higher confidence builder",.65,1.001),
-                                 ("balanced","Balanced builder",.50,.65),("higher","Higher-risk builder",.35,.50)):
-        k=f"{day}:builder:{tier}"
-        if k in ledger:cards.append(ledger[k]);continue
-        picked=[];used=set()
-        for x in sorted((x for x in options if low<=x["p"]<high),key=lambda x:(x["p"],x["holdout_events"]),reverse=True):
-            participants={(x["sport"],t) for t in x["fixture_signature"][2:]}
-            if x["event_key"] in used or participants&used:continue
-            picked.append(x);used.add(x["event_key"]);used|=participants
-            if len(picked)==2:break
-        card={"kind":"builder","tier":tier,"label":label,"date":day,"target_min":low,"target_max":min(high,1),
-              "legs":picked if len(picked)==2 else [],"status":"unavailable"}
-        if len(picked)<2:
-            card["reason"]="Fewer than two distinct fixtures with sufficient combination-specific evidence. No ticket forced."
-        else:
-            p=picked[0]["p"]*picked[1]["p"]
-            card.update({"status":"pending","generated_at":now,"joint_estimate":p,
-                         "fair_decimal":round(1/p,3),"quoted_combined_decimal":None,
-                         "dependence_lower_bound":max(0,picked[0]["p"]+picked[1]["p"]-1),
-                         "dependence_upper_bound":min(x["p"] for x in picked)})
-            ledger[k]=card
-        cards.append(card)
-    return cards
+    return options
+
+def select_tickets(rows,day,ledger,active_keys,now):
+    return compose(candidates(rows,active_keys,now),day,ledger,"builder",[
+        ("conservative","Higher confidence builder",.65,1.001,2),("balanced","Balanced builder",.50,.65,2),("higher","Higher-risk builder",.35,.50,2)],now)
+def select_btts_win(rows,day,ledger,active_keys,now):
+    return compose([x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS],day,ledger,"btts_win",[
+        ("special","BTTS + win · experimental",.35,1.001,2)],now)
 
 def combo_performance(rows):
     by=defaultdict(list)
     for r in rows:
-        for c in r.get("builder",{}).get("combinations",[]):
+        for c in (r.get("builder") or {}).get("combinations",[]):
             if "actual" in c:by[c["id"]].append((c["p"],c["actual"]))
     return {k:{"n":len(v),"observed":sum(y for _,y in v)/len(v),
                "mean_probability":sum(p for p,_ in v)/len(v),

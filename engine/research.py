@@ -8,7 +8,7 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 from unittest.mock import patch
 from .evidence import summarize
-from . import archive, historical as H, model as M, builder as B, run
+from . import archive, historical as H, model as M, builder as B, run, tickets
 UTC=dt.timezone.utc
 REPORT=H.ROOT/"site"/"data"/"research.json"
 def anchor(d):return dt.datetime.fromisoformat(d).replace(tzinfo=UTC)
@@ -63,9 +63,20 @@ def test_league(l,paths):
     validation={"holdout_events":len(dev_predictions),"markets":{k:{"n":len(v),"accuracy":mean(v),"confidence_bins":summarize(ce[k])} for k,v in evidence.items()},
                 "builder_markets":{k:{"n":len(v),"observed":mean(v),"confidence_bins":summarize(bc[k])} for k,v in be.items()}}
     scores=defaultdict(list);builders=defaultdict(list);fixed=[];bins=defaultdict(list);rows=[]
+    # Later-season out-of-sample evidence; separate from preceding development data.
+    evidence_test=defaultdict(lambda:{"markets":defaultdict(list),"builder_markets":defaultdict(list)})
+    def record_test(name,context,e):
+        target=evidence_test[name]
+        for m in M.football_markets(context):
+            if m["id"] not in {"result","btts","dc_1X","dc_X2","dc_12","total_1.5","total_2.5","total_3.5"}:continue
+            y=M.actual(m,*M.score(e));o=max(m["outcomes"],key=lambda x:x["p"])
+            target["markets"][m["id"]].append((o["id"],o["p"],o["id"]==y))
+        for k,p in B.probabilities(context).items():target["builder_markets"][k].append(("yes",p,B.matches(B.TEMPLATES[k],*M.score(e))))
     for e in test:
         prior=eligible(e,events);c=M.context(e,prior,chosen);base=M.context(e,prior,baseline)
         if c is None or base is None:continue
+        record_test(chosen["name"],c,e)
+        if chosen!=baseline:record_test(baseline["name"],base,e)
         markets=M.football_markets(c);base_m=M.football_markets(base,False)[0]
         fixed.append(prob_score(base_m,e,prior))
         for m in markets:
@@ -84,7 +95,7 @@ def test_league(l,paths):
             "test_input":len(test),"development_events":len(dev_predictions),"candidate":chosen["name"],"candidate_development_brier":{k:mean(v) for k,v in dev_scores.items() if v},
             "result":result,"fixed_result":fixed_result,"research_gate_passed":approved,
             "markets":{k:summary(v) for k,v in scores.items()},"builder_templates":{k:summary(v) for k,v in builders.items()},
-            "result_calibration":{str(k):summary(v) for k,v in bins.items()},"rows":rows,"input_hashes":[s["source_sha256"] for s in shards]}
+            "result_calibration":{str(k):summary(v) for k,v in bins.items()},"test_last_date":max((e["match_date"] for e in test),default=None),"ticket_evidence":{name:{kind:{k:summarize(v) for k,v in m.items()} for kind,m in x.items()} for name,x in evidence_test.items()},"rows":rows,"input_hashes":[s["source_sha256"] for s in shards]}
 def replay_tickets(results):
     days=defaultdict(list);lookup={}
     for r in results:
@@ -94,6 +105,7 @@ def replay_tickets(results):
         now=(anchor(d)-dt.timedelta(seconds=1)).isoformat();keys={r["key"] for r in rows}
         with patch.object(run,"now_iso",return_value=now):run.make_parlays(rows,d,tickets,keys)
         B.select_tickets(rows,d,tickets,keys,now)
+        B.select_btts_win(rows,d,tickets,keys,now)
     by=defaultdict(list)
     for t in tickets.values():
         hits=[]
@@ -103,8 +115,10 @@ def replay_tickets(results):
             else:
                 m=next(m for m in e["markets"] if m["id"]==l["market_id"])
                 hits.append(M.actual(m,*M.score(e))==l["outcome_id"])
+        t["status"]="won" if all(hits) else "lost"
         by[t.get("kind","standard")+":"+t["tier"]].append(binary(t["joint_estimate"],all(hits)))
-    return {k:summary(v) for k,v in sorted(by.items())}
+    from .tickets import portfolio
+    return {k:summary(v) for k,v in sorted(by.items())},portfolio(tickets.values())
 def main():
     p=argparse.ArgumentParser();p.add_argument("--all",action="store_true");a=p.parse_args()
     state=H.STATE.parent/"benchmarks";state.mkdir(parents=True,exist_ok=True)
@@ -124,10 +138,11 @@ def main():
     total=sum(r["result"].get("n",0) for r in results)
     aggregate={k:sum(r["result"].get("n",0)*r["result"].get(k,0) for r in results)/total for k in ("hit","brier","baseline_hit","baseline_brier")} if total else {}
     aggregate["n"]=total
+    ticket_metrics,portfolio_metrics=replay_tickets(results)
     report={"schema":1,"engine_version":M.VERSION,"source":"OpenFootball CC0-1.0","generated_at":dt.datetime.now(UTC).isoformat(),
             "scope":"Counterfactual chronological results-only replay; date-only forecasts before match day, two-day availability lag; development season selects candidate, subsequent season tests. No odds or actual historical predictions. Not ROI.",
             "aggregate":aggregate,"competitions":[{k:v for k,v in r.items() if k!="rows"} for r in results],
-            "tickets":replay_tickets(results),"promoted_to_live":False}
+            "tickets":ticket_metrics,"daily_portfolio":portfolio_metrics,"promoted_to_live":False}
     # A seeded independent report remains visible while the autonomous runner
     # reconstructs caches one competition at a time; never replace it with a
     # partial league set. Replacements retain the same or broader coverage.

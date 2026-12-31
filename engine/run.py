@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds
+from . import archive,builder,free_odds,tickets
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -96,7 +96,7 @@ def performance(ledger,parlays):
         for leg in p["legs"]:
             r=ledger.get(leg["event_key"])
             if r and leg["market_id"]=="builder":
-                combo=next((c for c in r.get("builder",{}).get("combinations",[]) if c["id"]==leg["outcome_id"]),None)
+                combo=next((c for c in (r.get("builder") or {}).get("combinations",[]) if c["id"]==leg["outcome_id"]),None)
                 if combo and "actual" in combo:results.append(combo["actual"])
             else:
                 m=next((m for m in r["markets"] if m["id"]==leg["market_id"]),None) if r else None
@@ -113,6 +113,7 @@ def performance(ledger,parlays):
         else:p["status"]="pending"
         ticket_stats[p.get("kind","standard")+":"+p.get("tier","unknown")][p["status"]]+=1
     out["ticket_breakdown"]=dict(ticket_stats)
+    out["daily_portfolio"]=tickets.portfolio(parlays.values())
     out["builder_breakdown"]=builder.combo_performance(ledger.values())
     out["forecasts_total"]=len(ledger);out["tickets_total"]=len(parlays)
     return out
@@ -123,8 +124,8 @@ def make_parlays(rows,day,parlay_ledger,active_keys=None):
         if r.get("settled") or r.get("inactive") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
         if active_keys is not None and r["key"] not in active_keys:continue
         if r.get("news_flag") or r.get("calibration_power",1.0)!=1.0:continue  # headline-based uncertainty gate, not a medical assertion
-        c=r["context"]; rep=r["validation"]
-        if min(c["home_matches"],c["away_matches"])<7 or rep.get("holdout_events",0)<20:continue
+        c=r["context"]; rep=r.get("eligibility_validation",r["validation"])
+        if min(c["home_matches"],c["away_matches"])<7 :continue
         allowed={"result","btts","dc_1X","dc_X2","dc_12","total_1.5","total_2.5","total_3.5"}
         for m in r["markets"]:
             if m["id"] not in allowed:continue
@@ -132,7 +133,7 @@ def make_parlays(rows,day,parlay_ledger,active_keys=None):
             if r["sport"]!="football" and m["id"]!="result":continue
             # Only validated exact market families, not a pooled holdout count.
             evidence=rep.get("markets",{}).get(m["id"])
-            if not evidence or evidence["n"]<20:continue
+            if not evidence:continue
             o=max(m["outcomes"],key=lambda x:x["p"])
             gate=qualify(evidence,o["id"],o["p"])
             if not gate:continue
@@ -146,29 +147,7 @@ def make_parlays(rows,day,parlay_ledger,active_keys=None):
             if q:q={**q,"provider":quote["provider"],"observed_at":quote["observed_at"],"estimated_edge":round(o["p"]*q["decimal"]-1,4)}
             choices.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],"league":r["league_name"],"start":r["start"],
                             "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate})
-    cards=[]
-    for tier,label,low,high,n in TIERS:
-        k=day+":"+tier
-        # Freeze first qualifying parlay; later refresh cannot rewrite a losing selection retroactively.
-        if k in parlay_ledger:cards.append(parlay_ledger[k]);continue
-        ranked=sorted([x for x in choices if low<=x["p"]<high],key=lambda x:(x["p"],bool(x["quote"])),reverse=True)
-        picked=[];used=set()
-        for x in ranked:
-            # Different fixtures must not share a participant in the same sport/competition.
-            ident=tuple(x["fixture_signature"]); participants={(ident[0],t) for t in ident[2:]}
-            if x["event_key"] in used or any(t in used for t in participants):continue
-            picked.append(x);used.add(x["event_key"]);used.update(participants)
-            if len(picked)==n:break
-        if len(picked)<2:
-            cards.append({"tier":tier,"label":label,"legs":[],"reason":"Not enough distinct fixtures with outcome-specific calibrated evidence. No parlay forced.","target_min":low,"target_max":min(high,1),"status":"unavailable"});continue
-        p=1.;price=1.;actual_prices=True
-        for x in picked:
-            p*=x["p"]
-            if x["quote"]:price*=x["quote"]["decimal"]
-            else:actual_prices=False
-        card={"tier":tier,"label":label,"legs":picked,"joint_estimate":p,"dependence_lower_bound":max(0,sum(x["p"] for x in picked)-len(picked)+1),"dependence_upper_bound":min(x["p"] for x in picked),"quoted_combined_decimal":round(price,3) if actual_prices and len({x["quote"]["provider"] for x in picked})==1 else None,"target_min":low,"target_max":min(high,1),"generated_at":now_iso(),"date":day,"status":"pending"}
-        parlay_ledger[k]=card;cards.append(card)
-    return cards
+    return tickets.compose(choices,day,parlay_ledger,"standard",TIERS,now_iso())
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -194,7 +173,7 @@ def main():
     print("Provider coverage:",sum(x["today_ok"] for x in coverage.values()),"/",len(coverage),"leagues;",len(hist),"finals;",len(upcoming),"upcoming")
     research=read_json(PUBLIC/"research.json",{})
     corpus=read_json(PUBLIC/"historical.json",{})
-    models,reports=tune(hist,research)
+    models,reports=tune(hist,research,read_json(PUBLIC/"multisport-research.json",{}))
     settle(ledger,hist)
     feedback=feedback_calibration(ledger)
     rows=[];missing=[];active_keys=set()
@@ -217,6 +196,8 @@ def main():
                     generated=now_iso();pr=predict(e,hist,params,False,power=power,as_of=generated)
                     if pr and moment(now_iso())<moment(e["start"]):
                         r["builder"]=builder.build_forecast(pr[0],power,reports.get(e["league"],{}),generated,params["name"],VERSION)
+                builder.extend_forecast(r,now_iso())
+                builder.refresh_evidence(r,reports.get(e["league"],{}),now_iso())
                 n=match_news(e,news);archive.record_quote(r,e.get("quote"));active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
@@ -248,10 +229,11 @@ def main():
                 p["status"]="void"
     daily_parlays=make_parlays(rows,day,parlays,active_keys)
     daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
+    daily_btts_win=builder.select_btts_win(rows,day,parlays,active_keys,now_iso())
     stats=performance(ledger,parlays)
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"archive":archive_info,"free_odds":odds_status,
+        "coverage":list(coverage.values()),"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=optional_ai(report)

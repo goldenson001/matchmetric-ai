@@ -33,11 +33,11 @@ function warning(){
 }
 function parlayCard(p){
  const cls=p.tier||'conservative', legs=p.legs||[];
- let range=p.kind==='builder'?(cls==='conservative'?'65%+ per same-match combination':cls==='balanced'?'50–64.9% per combination':'35–49.9% per combination'):(cls==='conservative'?'85%+ each leg':cls==='balanced'?'80–84.9% each leg':'70–79.9% each leg');
+ let range=p.kind==='btts_win'?'Two football matches · 35%+ per combination':p.kind==='builder'?(cls==='conservative'?'65%+ per same-match combination':cls==='balanced'?'50–64.9% per combination':'35–49.9% per combination'):(cls==='conservative'?'85%+ each leg':cls==='balanced'?'80–84.9% each leg':'70–79.9% each leg');
  const body=el('div',{class:'parlaybody'});
  if(!legs.length)body.append(el('div',{class:'parlayempty'},el('strong',{},'No qualifying parlay'),el('p',{},p.reason||'Awaiting eligible forecasts.')));
  else{
- for(const l of legs)body.append(el('div',{class:'leg'},el('div',{class:'legtop'},el('strong',{},l.home+' vs '+l.away),el('span',{class:'pnum'},fmt(l.p))),el('p',{},l.market+' · '+l.outcome),el('small',{},clock(l.start)+' · '+l.league+(l.quote?' · '+l.quote.decimal+' decimal (reported)':l.fair_decimal?' · Model fair '+l.fair_decimal+' · no quote':' · Quote unavailable'))));
+ for(const l of legs)body.append(el('div',{class:'leg'},el('div',{class:'legtop'},el('strong',{},l.home+' vs '+l.away),el('span',{class:'pnum'},fmt(l.p))),el('p',{},l.market+' · '+l.outcome),el('small',{},clock(l.start)+' · '+l.league+(l.quote?' · '+l.quote.decimal+' decimal (reported)':l.fair_decimal?' · Model fair '+l.fair_decimal+' · no quote':' · Quote unavailable'),l.qualification?el('small',{},int(l.qualification.n)+' relevant observations · '+fmt(l.qualification.observed)+' observed · '+(l.qualification.source||'holdout')):null)));
  body.append(el('div',{class:'joint'},el('div',{},el('small',{},'Combined estimate (independence assumption)'),el('div',{},el('strong',{},fmt(p.joint_estimate)))),badge(p.status||'pending',p.status==='lost'?'lost':p.status==='won'?'':'warn')));
  if(p.dependence_lower_bound!=null)body.append(el('small',{},'Dependence bounds (assuming calibrated legs): '+fmt(p.dependence_lower_bound)+'–'+fmt(p.dependence_upper_bound)));
  if(p.fair_decimal)body.append(el('small',{},'Model-implied fair decimal: '+p.fair_decimal+' (not a bookmaker offer)'));
@@ -45,7 +45,7 @@ function parlayCard(p){
  }
  return el('div',{class:'card'},el('div',{class:'tierhead'},el('span',{class:'tiermark '+cls},cls==='conservative'?'◈':cls==='balanced'?'≋':'△'),el('div',{},el('h3',{},p.label),el('p',{},range))),body);
 }
-function defaultParlays(){return [{tier:'conservative',label:'Conservative'},{tier:'balanced',label:'Balanced'},{tier:'higher',label:'Higher risk'}].map(p=>D.parlays.find(x=>x.tier===p.tier)||{...p,legs:[]})}
+function defaultParlays(){return D.parlays?.length?D.parlays:[{tier:'conservative',label:'Conservative',legs:[]},{tier:'balanced',label:'Balanced',legs:[]},{tier:'higher',label:'Higher risk',legs:[]}]}
 function best(m){
  const allowed=['result','btts','total_2.5','dc_1X','dc_X2','dc_12'];
  const selections=(m.markets||[]).filter(x=>allowed.includes(x.id)).flatMap(x=>x.outcomes.filter(y=>!x.id.startsWith('dc_')||y.id==='yes').map(y=>({market:x.label,...y})));
@@ -59,7 +59,8 @@ function overview(){
  add(heading('Today’s intelligence','Daily match forecasts, evidence and risk-ranked selections.'),warning()||el('span',{}));
  add(el('div',{class:'hero'},el('div',{},el('div',{class:'eyebrow'},'MODEL '+D.version),el('h2',{},D.matches.length?'Forecasts grounded in results.':'Data-first forecasting.'),el('p',{},D.matches.length?'Match-level probabilities from historical form, scoring patterns and head-to-head evidence, tested against held-out results.':'The autonomous pipeline only publishes forecasts when actual historical and fixture data support them.')),el('div',{class:'hero-graphic','aria-hidden':'true'},[30,50,42,66,79,100].map(v=>el('i',{style:'--height:'+v+'%'})))));
  add(el('div',{class:'metrics'},metric('Predicted matches',int(D.matches.length),'Today · Brussels time'),metric('Historical results',int(D.historical_results),'Rolling archive · '+int((D.historical_corpus?.matches||0)+(D.multisport_corpus?.matches||0))+' separate research results'),metric('Match-result accuracy',fmt(D.performance.result_accuracy),int(D.performance.result_count)+' evaluated results'),metric('Provider coverage',D.coverage.filter(x=>x.today_ok).length+' / '+(D.coverage.length||25),'Configured source feeds reporting')));
- add(section('Daily parlay candidates','#parlays','View all parlays'),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'Each leg is a model estimate. The combined chance assumes independence; parlays may lose even when individual probabilities are high.'));
+ add(section('Daily parlay candidates','#parlays','View all parlays'),el('div',{class:'panels'},defaultParlays().slice(0,3).map(parlayCard)),el('p',{class:'footnote'},'Each leg is a model estimate. The combined chance assumes independence; parlays may lose even when individual probabilities are high.'));
+ add(section('BTTS combinations','#combinations','View BTTS + win, DC and over 2.5'),el('div',{class:'card inline'},el('div',{},el('strong',{},'Football combination explorer'),el('p',{class:'small'},'Every modeled home, away and double-chance candidate; no minimum probability for display.')),el('a',{href:'#combinations'},'Explore')));
  add(section('Bet builders','#builders','Explore combinations'),el('div',{class:'card inline'},el('div',{},el('strong',{},int((D.matches||[]).filter(m=>m.builder).length)+' matches with same-game forecasts'),el('p',{class:'small'},'Joint probabilities and fair odds, not sportsbook quotes.')),el('a',{href:'#archive'},'All-time archive')));
  add(section('Match explorer','#matches','All matches'));
  if(D.matches.length||D.unavailable.length)add(el('div',{class:'matchlist'},[...D.matches,...D.unavailable].slice(0,8).map(matchRow)));
@@ -86,7 +87,7 @@ function renderResults(){
  else target.append(el('div',{class:'matchlist'},items.map(matchRow)));
 }
 function parlays(){
- add(heading('Daily parlays','Risk-ranked candidates, never a guaranteed win.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'Thresholds refer to each individual leg, not the full parlay. A 75% leg probability does not mean a 75% chance of winning a multi-leg ticket. Prices are displayed only if returned explicitly by the provider.'));
+ add(heading('Daily parlays','Risk-ranked candidates, never a guaranteed win.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'Thresholds refer to each individual leg, not the full parlay. A 75% leg probability does not mean a 75% chance of winning a multi-leg ticket. Prices are displayed only if returned explicitly by the provider. Up to three distinct tickets per risk tier, with no fixture reused within the standard series. More tickets do not ensure profit; series can overlap.'));
  add(section('Recent parlay history','#archive','Full archive'));
  if(D.history_parlays.length)add(el('div',{class:'coverage-list'},D.history_parlays.map(p=>el('div',{class:'card inline'},el('div',{},el('strong',{},p.label+' · '+date(p.date)),el('p',{class:'small'},p.legs.length+' legs · '+fmt(p.joint_estimate)+' combined estimate')),badge(p.status,p.status==='lost'?'lost':p.status==='won'?'':'warn')))));
  else add(empty('No archived parlays','Qualifying selections are frozen once published; a known losing leg settles a lost ticket.','∷'));
@@ -103,12 +104,15 @@ function performance(){
  add(el('div',{class:'twocol'},cal,sportcard),section('Market-specific published performance'),el('div',{class:'card coverage-list'},Object.entries(p.market_breakdown||{}).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k),el('span',{class:'label'},int(v.n)+' settled market groups')),el('strong',{},fmt(v.accuracy)+' · Brier '+v.brier.toFixed(3))))),section('Chronological model validation'),el('p',{class:'footnote'},'Holdout samples use only prior fixtures. These values are historical tests, separate from the public forecast ledger.'));
  const hist=D.historical_corpus||{},research=D.research||{};
  if(hist.matches)add(section('Open historical research archive'),el('div',{class:'card'},el('h2',{},int(hist.matches)+' verified-format historical results'),el('p',{class:'note'},hist.first_date+' – '+hist.last_date+' · '+hist.shards+' completed-season files · OpenFootball CC0. Separate from the rolling live results to avoid duplicate training and false settlements.'),el('a',{class:'source-link',href:'https://github.com/openfootball/football.json',target:'_blank',rel:'noopener noreferrer'},'Historical data source')));
+ if(research.daily_portfolio)add(section('Historical ticket-day results'),el('div',{class:'card coverage-list'},Object.entries(research.daily_portfolio).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k),el('span',{class:'label'},int(v.tickets_settled)+' reconstructed tickets · no ROI')),el('strong',{},v.days_any_win+' / '+v.days_complete+' days with a win')))));
  if(research.aggregate?.n)add(section('Independent chronological research'),el('div',{class:'metrics'},metric('Retrospective results',int(research.aggregate.n),'Later season; earlier data only'),metric('Candidate accuracy',fmt(research.aggregate.hit),'Results-only replay'),metric('Frequency baseline',fmt(research.aggregate.baseline_hit),'Same tested matches'),metric('Candidate Brier',research.aggregate.brier.toFixed(3),'Lower is better')),el('p',{class:'note'},research.scope||'Research results are not live accuracy.'),el('div',{class:'card coverage-list'},(research.competitions||[]).map(x=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},x.canonical_league),el('span',{class:'label'},x.candidate+' · '+x.test_season+' · '+int(x.result.n)+' matches')),el('div',{},el('strong',{},fmt(x.result.hit)),el('span',{class:'label'},x.research_gate_passed?'Research gate passed':'Baseline retained in research'))))),el('div',{class:'card coverage-list'},Object.entries(research.tickets||{}).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.replace(':',' · ')),el('span',{class:'label'},int(v.n)+' reconstructed tickets · no historical odds')),el('strong',{},fmt(v.observed))))),el('a',{class:'source-link',href:'data/research.json',target:'_blank',rel:'noopener noreferrer'},'Full research metrics'));
  const extra=D.multisport_corpus||{}, xr=D.multisport_research||{};
  if(extra.sources)add(section('Additional historical sports'),el('div',{class:'card coverage-list'},Object.entries(extra.sources).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.toUpperCase()+' · '+v.source),el('span',{class:'label'},int(v.matches)+' valid scores · '+(v.first_date||'pending')+' – '+(v.last_date||'pending')+' · '+v.license)),badge(v.matches?'Imported':'Awaiting data',v.matches?'':'warn')))),el('p',{class:'note'},extra.retrosheet_notice||''));
  if(xr.leagues)add(section('Multi-sport chronological test'),el('p',{class:'note'},xr.scope),el('div',{class:'card coverage-list'},Object.entries(xr.leagues).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.toUpperCase()+' · '+v.test_season),el('span',{class:'label'},int(v.result.n)+' results · '+int(v.market_count)+' market evaluations · '+v.candidate)),el('div',{},el('strong',{},fmt(v.result.hit)+' vs '+fmt(v.result.base_hit)),el('span',{class:'label'},'Brier '+v.result.brier.toFixed(3)+' vs '+v.result.base_brier.toFixed(3)))))),el('a',{class:'source-link',href:'data/multisport-research.json',target:'_blank',rel:'noopener noreferrer'},'Full multi-sport results and market metrics'));
  add(section('Frozen rolling-archive replay'),el('div',{class:'card'},el('p',{class:'note'},'A separate offline replay covers football, basketball and hockey using historical scores only. Match predictions and calibrated market outcomes are not guarantees; bet-builder hit rates remain substantially lower than individual market confidence.'),el('a',{class:'source-link',href:'data/rolling-replay.json',target:'_blank',rel:'noopener noreferrer'},'Inspect frozen replay: market, result and ticket metrics')));
  const fb=Object.entries(D.feedback_calibration||{});if(fb.length)add(el('div',{class:'card coverage-list'},el('h3',{},'Feedback from locked forecasts'),fb.map(([sport,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},SPORT[sport]||sport),el('span',{class:'label'},v.samples+' settled matches · '+v.holdout+' holdout')),badge(v.improved?'Adjustment adopted':'Baseline retained',v.improved?'':'warn')))));
+ const portfolio=Object.entries(p.daily_portfolio||{});
+ if(portfolio.length)add(section('Daily ticket-series performance'),el('div',{class:'card coverage-list'},portfolio.map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k),el('span',{class:'label'},v.days_pending+' days pending · '+v.tickets_settled+' known results')),el('strong',{},v.days_any_win+' / '+v.days_complete+' complete days with a win')))));
  const ticketRows=Object.entries(p.ticket_breakdown||{});
  add(section('All-time tickets by category'),ticketRows.length?el('div',{class:'card coverage-list'},ticketRows.map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.replace(':',' · ')),el('span',{class:'label'},v.pending+' pending · '+v.void+' void')),el('strong',{},v.won+' won / '+v.lost+' lost')))):empty('No settled ticket series','Qualifying tickets will be tracked separately by type and tier.'));
  const comboRows=Object.entries(p.builder_breakdown||{});
@@ -148,7 +152,39 @@ function builderDetail(m){
  const b=m.builder,items=[...b.combinations].sort((a,b)=>b.p-a.p);
  return el('div',{class:'card',style:'margin-top:13px'},el('h3',{},'Same-match bet-builder forecasts'),
  el('p',{class:'note'},'Locked '+clock(b.forecast_at)+' Brussels · model '+b.model_version+' · joint score probabilities. Fair decimal is 1 ÷ probability; it is not a quoted betting price.'),
- el('div',{class:'coverage-list'},items.map(c=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},c.components.map(x=>x.label).join(' + ')),el('span',{class:'label'},int(c.validation?.n)+' historical holdout matches'+(c.validation?.n?' · observed '+fmt(c.validation.observed):' · not validated'))),el('div',{},el('strong',{},fmt(c.p)),el('span',{class:'label'},c.fair_decimal?'Fair '+c.fair_decimal:'Unavailable'),c.actual===true?badge('Won'):c.actual===false?badge('Lost','lost'):null)))));
+ el('div',{class:'coverage-list'},items.map(c=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},c.components.map(x=>x.label).join(' + ')),el('span',{class:'label'},c.qualification?int(c.qualification.n)+' relevant observations · '+fmt(c.qualification.observed)+' observed · '+(c.qualification.source||'holdout'):int(c.validation?.n)+' rolling holdout matches · not qualified')),el('div',{},el('strong',{},fmt(c.p)),el('span',{class:'label'},c.fair_decimal?'Fair '+c.fair_decimal:'Unavailable'),c.actual===true?badge('Won'):c.actual===false?badge('Lost','lost'):null)))));
+}
+const COMBO_GROUPS={
+ win:['result:home+btts:yes','result:away+btts:yes'],
+ dc:['dc_1X:yes+btts:yes','dc_X2:yes+btts:yes','dc_12:yes+btts:yes'],
+ over:['btts:yes+total_2.5:yes']
+};
+function combinations(){
+ add(heading('BTTS combinations','Every modeled football candidate, including lower-confidence outcomes. Joint probabilities, not bookmaker prices.'),warning()||el('span',{}));
+ add(section('BTTS + win parlays'),el('div',{class:'panels'},(D.btts_win_parlays||[]).map(parlayCard)),el('p',{class:'footnote'},'Experimental two-match tickets; only home-win or away-win with both scoring. Up to three non-overlapping tickets; no ticket is forced. Separate series may reuse a fixture.'));
+ const group=el('select',{'aria-label':'Combination market'},[['all','All combinations'],['win','BTTS + win'],['dc','BTTS + double chance'],['over','BTTS + over 2.5']].map(([k,v])=>el('option',{value:k},v)));
+ const q=el('input',{type:'search',placeholder:'Search teams or leagues','aria-label':'Search combination candidates'});
+ const mode=el('select',{'aria-label':'Evidence filter'},[['all','All probabilities'],['qualified','Evidence passed'],['unqualified','Insufficient evidence']].map(([k,v])=>el('option',{value:k},v)));
+ const results=el('div',{});add(section('All football candidates'),el('div',{class:'searchbar'},group,mode,q),results);
+ function show(){
+  const keys=group.value==='all'?Object.values(COMBO_GROUPS).flat():COMBO_GROUPS[group.value];
+  const rows=[];let missing=0;
+  for(const m of [...D.matches,...D.unavailable].filter(m=>m.sport==='football')){
+   if(q.value&&!((m.home+' '+m.away+' '+m.league_name).toLowerCase().includes(q.value.toLowerCase())))continue;
+   for(const k of keys){
+    const c=m.builder?.combinations.find(c=>c.id===k);
+    if(!c){missing++;continue}
+    const qualified=!!c.qualification&&!m.settled&&!m.inactive&&m.current_fixture_verified!==false&&!m.news_flag&&Date.parse(m.start)>Date.now()&&m.builder.calibration_power===1&&Math.min(m.builder.context.home_matches,m.builder.context.away_matches)>=7;
+    if(mode.value==='qualified'&&!qualified||mode.value==='unqualified'&&qualified)continue;
+    rows.push({m,c,qualified});
+   }
+  }
+  rows.sort((a,b)=>b.c.p-a.c.p||a.m.start.localeCompare(b.m.start));
+  results.replaceChildren(el('p',{class:'footnote'},int(rows.length)+' modeled outcomes · '+int(missing)+' requested fixture/outcome pairs unavailable (not estimated)'));
+  if(!rows.length)results.append(empty('No matching combination predictions','Adjust the evidence filter or wait for sufficient fixture history.'));
+  else results.append(el('div',{class:'card coverage-list'},rows.map(({m,c,qualified})=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},m.home+' vs '+m.away),el('span',{class:'label'},m.league_name+' · '+clock(m.start)),el('span',{class:'label'},c.components.map(x=>x.label).join(' + ')),el('button',{class:'chip',on:{click:()=>showMatch(m)},type:'button'},'Match details')),el('div',{},el('strong',{},fmt(c.p)),el('span',{class:'label'},c.fair_decimal?'Model fair '+c.fair_decimal:'Fair odds unavailable'),c.actual===true?badge('Won'):c.actual===false?badge('Lost','lost'):badge(qualified?'Evidence passed':'Not qualified',qualified?'':'warn'),c.qualification?el('span',{class:'label'},int(c.qualification.n)+' observations · '+(c.qualification.source||'holdout')):null)))));
+ }
+ for(const x of [group,mode,q])x.addEventListener(x===q?'input':'change',show);show();
 }
 function builders(){
  add(heading('Bet-builder parlays','Football same-match combinations calculated together, not as independent picks.'),warning()||el('span',{}));
@@ -198,10 +234,10 @@ async function archive(){
 function render(){
  if(!D)return;
  let tab=location.hash.slice(1)||'overview';
- if(!['overview','matches','parlays','builders','archive','performance','sources'].includes(tab))tab='overview';
+ if(!['overview','matches','parlays','builders','combinations','archive','performance','sources'].includes(tab))tab='overview';
  document.querySelectorAll('nav a').forEach(a=>{a.classList.toggle('active',a.dataset.tab===tab);if(a.dataset.tab===tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
  main.replaceChildren();
- ({overview,matches,parlays,builders,archive,performance,sources})[tab]();
+ ({overview,matches,parlays,builders,combinations,archive,performance,sources})[tab]();
 }
 async function load(){
  $('refresh').disabled=true;

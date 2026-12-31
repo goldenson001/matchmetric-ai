@@ -1,6 +1,6 @@
 {
   "input_sha256": "137cd79e0a62f0ca6906b8e661d363fe6c1ad3b2fd3198a4354706a7a8210c12",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "raw": 3532,
   "unique_valid": 3497,
   "integrity": {
@@ -1035,8 +1035,32 @@
       ]
     }
   },
-  "builder_count": 8500,
+  "builder_count": 9180,
   "builder_templates": {
+    "btts:yes+total_2.5:yes": {
+      "n": 340,
+      "wins": 174,
+      "observed": 0.5117647058823529,
+      "mean_probability": 0.5301004970588236,
+      "brier": 0.25123366926800883,
+      "base_brier": 0.25073932091505424,
+      "wilson95": [
+        0.4587975039233494,
+        0.5644690234543732
+      ]
+    },
+    "dc_12:yes+btts:yes": {
+      "n": 340,
+      "wins": 143,
+      "observed": 0.42058823529411765,
+      "mean_probability": 0.44527789705882354,
+      "brier": 0.24505988199817352,
+      "base_brier": 0.24413168776310565,
+      "wilson95": [
+        0.3692885280970526,
+        0.4736624121033187
+      ]
+    },
     "dc_1X:yes+btts:no": {
       "n": 340,
       "wins": 97,
@@ -1376,51 +1400,51 @@
       ]
     },
     "3": {
-      "n": 1632,
-      "wins": 551,
-      "observed": 0.33762254901960786,
-      "mean_probability": 0.34752166911764704,
-      "brier": 0.2228355694071299,
-      "base_brier": 0.2283267105426779,
+      "n": 1716,
+      "wins": 586,
+      "observed": 0.3414918414918415,
+      "mean_probability": 0.3488416538461538,
+      "brier": 0.22378448860153963,
+      "base_brier": 0.22909776690050626,
       "wilson95": [
-        0.315083904721461,
-        0.3609238456621948
+        0.3194310016238537,
+        0.3642607988303275
       ]
     },
     "4": {
-      "n": 1034,
-      "wins": 470,
-      "observed": 0.45454545454545453,
-      "mean_probability": 0.4431027736943907,
-      "brier": 0.24668664534088586,
-      "base_brier": 0.25507555602350723,
+      "n": 1349,
+      "wins": 610,
+      "observed": 0.45218680504077097,
+      "mean_probability": 0.44598467086730914,
+      "brier": 0.24671772721209265,
+      "base_brier": 0.25320570525795816,
       "wilson95": [
-        0.42441910919883596,
-        0.48500830246013005
+        0.42580013797779237,
+        0.4788450178187179
       ]
     },
     "5": {
-      "n": 424,
-      "wins": 213,
-      "observed": 0.5023584905660378,
-      "mean_probability": 0.5408442735849056,
-      "brier": 0.24989986783801887,
-      "base_brier": 0.2539393317261408,
+      "n": 657,
+      "wins": 330,
+      "observed": 0.502283105022831,
+      "mean_probability": 0.541871902587519,
+      "brier": 0.2497380419058965,
+      "base_brier": 0.2519713298687884,
       "wilson95": [
-        0.4549589799035166,
-        0.549715647341707
+        0.46414807776370204,
+        0.5403915880200499
       ]
     },
     "6": {
-      "n": 120,
-      "wins": 76,
-      "observed": 0.6333333333333333,
-      "mean_probability": 0.6392424666666667,
-      "brier": 0.23385875185003335,
-      "base_brier": 0.2397165414763702,
+      "n": 168,
+      "wins": 101,
+      "observed": 0.6011904761904762,
+      "mean_probability": 0.6352613988095238,
+      "brier": 0.24159376303100594,
+      "base_brier": 0.24296602973530326,
       "wilson95": [
-        0.5442225769899933,
-        0.7141720173950921
+        0.5256816353897363,
+        0.6721749953678916
       ]
     },
     "7": {
@@ -1436,99 +1460,113 @@
       ]
     }
   },
-  "ticket_counts": 46,
+  "ticket_counts": 87,
+  "daily_portfolio": {
+    "standard": {
+      "days_complete": 19,
+      "days_any_win": 15,
+      "tickets_settled": 42,
+      "days_pending": 0
+    },
+    "builder": {
+      "days_complete": 20,
+      "days_any_win": 7,
+      "tickets_settled": 45,
+      "days_pending": 0
+    }
+  },
   "tickets": {
     "builder:balanced": {
-      "n": 2,
-      "wins": 0,
-      "observed": 0.0,
-      "mean_probability": 0.28039959418749993,
-      "brier": 0.07906095894761968,
+      "n": 8,
+      "wins": 2,
+      "observed": 0.25,
+      "mean_probability": 0.2875113713665,
+      "brier": 0.19563209564003192,
       "wilson95": [
-        0,
-        0.6576280471103807
+        0.07147768885802763,
+        0.5907301208974108
       ],
       "mean_legs": 2.0
     },
     "builder:higher": {
-      "n": 19,
-      "wins": 5,
-      "observed": 0.2631578947368421,
-      "mean_probability": 0.20747869747868422,
-      "brier": 0.201398030477335,
+      "n": 37,
+      "wins": 8,
+      "observed": 0.21621621621621623,
+      "mean_probability": 0.1839786950544865,
+      "brier": 0.16547226457146538,
       "wilson95": [
-        0.11806238339540162,
-        0.48791968441070643
+        0.11386376851955585,
+        0.37195461273876906
       ],
       "mean_legs": 2.0
     },
     "standard:balanced": {
-      "n": 6,
-      "wins": 4,
-      "observed": 0.6666666666666666,
-      "mean_probability": 0.6132546810109504,
-      "brier": 0.2399192086980956,
+      "n": 7,
+      "wins": 5,
+      "observed": 0.7142857142857143,
+      "mean_probability": 0.6210529452171002,
+      "brier": 0.22140626239482505,
       "wilson95": [
-        0.29998832134152864,
-        0.9032306674407831
+        0.35892909014821267,
+        0.9177828342909844
       ],
-      "mean_legs": 2.6666666666666665
+      "mean_legs": 2.5714285714285716
     },
     "standard:conservative": {
-      "n": 2,
-      "wins": 2,
+      "n": 3,
+      "wins": 3,
       "observed": 1.0,
-      "mean_probability": 0.7627562902495,
-      "brier": 0.05635797283440553,
+      "mean_probability": 0.761471984385,
+      "brier": 0.05694784312848755,
       "wilson95": [
-        0.34237195288961925,
+        0.43849391955098227,
         1
       ],
       "mean_legs": 2.0
     },
     "standard:higher": {
-      "n": 17,
-      "wins": 10,
-      "observed": 0.5882352941176471,
-      "mean_probability": 0.4796806813811738,
-      "brier": 0.25978452664060797,
+      "n": 32,
+      "wins": 18,
+      "observed": 0.5625,
+      "mean_probability": 0.4723911665096186,
+      "brier": 0.2725141029259139,
       "wilson95": [
-        0.36005074385515545,
-        0.7838921396086862
+        0.3932530203122613,
+        0.7183491403055682
       ],
-      "mean_legs": 2.8823529411764706
+      "mean_legs": 2.8125
     }
   },
   "ticket_legs": {
     "builder:balanced": {
-      "n": 4,
-      "wins": 1,
-      "observed": 0.25,
-      "mean_probability": 0.529344
+      "n": 16,
+      "wins": 6,
+      "observed": 0.375,
+      "mean_probability": 0.535963125
     },
     "builder:higher": {
-      "n": 38,
-      "wins": 19,
-      "observed": 0.5,
-      "mean_probability": 0.45511549999999995
+      "n": 74,
+      "wins": 33,
+      "observed": 0.44594594594594594,
+      "mean_probability": 0.42836055405405404
     },
     "standard:balanced": {
-      "n": 16,
-      "wins": 14,
-      "observed": 0.875,
-      "mean_probability": 0.8315446875
+      "n": 18,
+      "wins": 16,
+      "observed": 0.8888888888888888,
+      "mean_probability": 0.8299547777777777
     },
     "standard:conservative": {
-      "n": 4,
-      "wins": 4,
+      "n": 6,
+      "wins": 6,
       "observed": 1.0,
-      "mean_probability": 0.87339325
+      "mean_probability": 0.8726484999999999
     },
     "standard:higher": {
-      "n": 49,
-      "wins": 41,
-      "observed": 0.8367346938775511,
-      "mean_probability": 0.7742978367346938
+      "n": 90,
+      "wins": 73,
+      "observed": 0.8111111111111111,
+      "mean_probability": 0.7645437222222223
     }
   },
   "ticket_rows": [
@@ -1542,6 +1580,17 @@
       "nlegs": 3,
       "legs": 3,
       "key": "2026-10-10:higher"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-10-10",
+      "p": 0.44749233935406074,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-10-10:higher:2"
     },
     {
       "kind": "builder",
@@ -1568,6 +1617,17 @@
     {
       "kind": "standard",
       "tier": "balanced",
+      "date": "2026-10-24",
+      "p": 0.667842530454,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-10-24:balanced:2"
+    },
+    {
+      "kind": "standard",
+      "tier": "balanced",
       "date": "2026-10-25",
       "p": 0.69141129003,
       "y": 0,
@@ -1580,7 +1640,7 @@
       "kind": "builder",
       "tier": "higher",
       "date": "2026-10-25",
-      "p": 0.18171365981600002,
+      "p": 0.143826489686,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
@@ -1591,8 +1651,8 @@
       "kind": "builder",
       "tier": "higher",
       "date": "2026-10-31",
-      "p": 0.213178382544,
-      "y": 1,
+      "p": 0.135920180275,
+      "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
@@ -1601,13 +1661,35 @@
     {
       "kind": "builder",
       "tier": "higher",
-      "date": "2026-11-01",
-      "p": 0.20333088202,
-      "y": 1,
+      "date": "2026-10-31",
+      "p": 0.18738395527,
+      "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
-      "key": "2026-11-01:builder:higher"
+      "key": "2026-10-31:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-10-31",
+      "p": 0.16961720946300002,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-10-31:builder:higher:3"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-11-01",
+      "p": 0.309765379138,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-01:builder:balanced"
     },
     {
       "kind": "standard",
@@ -1624,7 +1706,7 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-11-07",
-      "p": 0.47650611604082604,
+      "p": 0.4596222174070455,
       "y": 1,
       "base_p": 0,
       "nlegs": 3,
@@ -1632,10 +1714,43 @@
       "key": "2026-11-07:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-07",
+      "p": 0.43904319931125485,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-07:higher:2"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-07",
+      "p": 0.568011037495,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-07:higher:3"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-11-07",
+      "p": 0.312018603374,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-07:builder:balanced"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-11-07",
-      "p": 0.23344925625000001,
+      "p": 0.180481079286,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
@@ -1643,15 +1758,37 @@
       "key": "2026-11-07:builder:higher"
     },
     {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-11-07",
+      "p": 0.169420296507,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-07:builder:higher:2"
+    },
+    {
       "kind": "standard",
       "tier": "higher",
       "date": "2026-11-08",
-      "p": 0.46773563118015987,
-      "y": 1,
+      "p": 0.4533784010163387,
+      "y": 0,
       "base_p": 0,
       "nlegs": 3,
       "legs": 3,
       "key": "2026-11-08:higher"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-08",
+      "p": 0.4603904356499688,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-08:higher:2"
     },
     {
       "kind": "builder",
@@ -1679,7 +1816,7 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-11-21",
-      "p": 0.47348495306164035,
+      "p": 0.46052655457513103,
       "y": 1,
       "base_p": 0,
       "nlegs": 3,
@@ -1687,10 +1824,54 @@
       "key": "2026-11-21:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-21",
+      "p": 0.42787915676527083,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-21:higher:2"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-21",
+      "p": 0.4652840750572691,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-21:higher:3"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-11-21",
+      "p": 0.27168172025,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-21:builder:balanced"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-11-21",
+      "p": 0.260875248875,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-21:builder:balanced:2"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-11-21",
-      "p": 0.21109075686,
+      "p": 0.1595172151,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
@@ -1701,23 +1882,56 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-11-22",
-      "p": 0.46871209934897695,
-      "y": 0,
+      "p": 0.4681910434253676,
+      "y": 1,
       "base_p": 0,
       "nlegs": 3,
       "legs": 3,
       "key": "2026-11-22:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-22",
+      "p": 0.43773911595875237,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-22:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-11-22",
+      "p": 0.29614960928000006,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-22:builder:balanced"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-11-22",
-      "p": 0.211130501106,
+      "p": 0.186849962859,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-11-22:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-11-22",
+      "p": 0.162503322205,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-22:builder:higher:2"
     },
     {
       "kind": "standard",
@@ -1753,6 +1967,28 @@
       "key": "2026-11-28:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-28",
+      "p": 0.44568955805963273,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-28:higher:2"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-28",
+      "p": 0.4219164998595179,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-11-28:higher:3"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-11-28",
@@ -1762,6 +1998,28 @@
       "nlegs": 2,
       "legs": 2,
       "key": "2026-11-28:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-11-28",
+      "p": 0.18620712274,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-28:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-11-28",
+      "p": 0.18251338977599998,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-28:builder:higher:3"
     },
     {
       "kind": "standard",
@@ -1775,6 +2033,17 @@
       "key": "2026-11-29:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-11-29",
+      "p": 0.576015966885,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-29:higher:2"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-11-29",
@@ -1784,6 +2053,17 @@
       "nlegs": 2,
       "legs": 2,
       "key": "2026-11-29:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-11-29",
+      "p": 0.167616902622,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-11-29:builder:higher:2"
     },
     {
       "kind": "standard",
@@ -1819,15 +2099,59 @@
       "key": "2026-12-05:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-12-05",
+      "p": 0.42268241131562134,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-12-05:higher:2"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-12-05",
+      "p": 0.56652642079,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-05:higher:3"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-12-05",
-      "p": 0.185980788773,
+      "p": 0.17719709494799998,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-05:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-05",
+      "p": 0.179217431198,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-05:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-05",
+      "p": 0.128578933107,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-05:builder:higher:3"
     },
     {
       "kind": "standard",
@@ -1844,23 +2168,56 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-12-06",
-      "p": 0.4691053557463047,
+      "p": 0.577469394625,
       "y": 0,
       "base_p": 0,
-      "nlegs": 3,
-      "legs": 3,
+      "nlegs": 2,
+      "legs": 2,
       "key": "2026-12-06:higher"
     },
     {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-12-06",
-      "p": 0.213379938558,
-      "y": 0,
+      "p": 0.211976239953,
+      "y": 1,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-06:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-06",
+      "p": 0.21274120540799998,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-06:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-06",
+      "p": 0.19225120386599998,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-06:builder:higher:3"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-11",
+      "p": 0.170071453363,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-11:builder:higher"
     },
     {
       "kind": "standard",
@@ -1877,12 +2234,23 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-12-12",
-      "p": 0.4802443200784575,
+      "p": 0.4415537357224959,
       "y": 1,
       "base_p": 0,
       "nlegs": 3,
       "legs": 3,
       "key": "2026-12-12:higher"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-12-12",
+      "p": 0.45784466543654384,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-12-12:higher:2"
     },
     {
       "kind": "builder",
@@ -1905,6 +2273,28 @@
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-12:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-12",
+      "p": 0.18935630596400002,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-12:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-12",
+      "p": 0.17490350451199999,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-12:builder:higher:3"
     },
     {
       "kind": "standard",
@@ -1932,8 +2322,8 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-12-13",
-      "p": 0.45243371006749467,
-      "y": 1,
+      "p": 0.4495675117358923,
+      "y": 0,
       "base_p": 0,
       "nlegs": 3,
       "legs": 3,
@@ -1943,12 +2333,23 @@
       "kind": "builder",
       "tier": "higher",
       "date": "2026-12-13",
-      "p": 0.222506020875,
+      "p": 0.1914287687,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-13:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-13",
+      "p": 0.170877306834,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-13:builder:higher:2"
     },
     {
       "kind": "builder",
@@ -1974,14 +2375,36 @@
     },
     {
       "kind": "standard",
+      "tier": "conservative",
+      "date": "2026-12-19",
+      "p": 0.758903372656,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-19:conservative:2"
+    },
+    {
+      "kind": "standard",
       "tier": "higher",
       "date": "2026-12-19",
-      "p": 0.4524369070323074,
-      "y": 1,
+      "p": 0.452050089517301,
+      "y": 0,
       "base_p": 0,
       "nlegs": 3,
       "legs": 3,
       "key": "2026-12-19:higher"
+    },
+    {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-12-19",
+      "p": 0.43739118389010895,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-12-19:higher:2"
     },
     {
       "kind": "builder",
@@ -1998,12 +2421,34 @@
       "kind": "builder",
       "tier": "higher",
       "date": "2026-12-19",
-      "p": 0.236159085726,
+      "p": 0.199622951484,
       "y": 0,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-19:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-19",
+      "p": 0.18266952385,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-19:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-19",
+      "p": 0.17319293955,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-19:builder:higher:3"
     },
     {
       "kind": "standard",
@@ -2020,7 +2465,7 @@
       "kind": "standard",
       "tier": "higher",
       "date": "2026-12-20",
-      "p": 0.46671252102586774,
+      "p": 0.3878542187032382,
       "y": 1,
       "base_p": 0,
       "nlegs": 3,
@@ -2028,15 +2473,59 @@
       "key": "2026-12-20:higher"
     },
     {
+      "kind": "standard",
+      "tier": "higher",
+      "date": "2026-12-20",
+      "p": 0.44519812585406215,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 3,
+      "legs": 3,
+      "key": "2026-12-20:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "balanced",
+      "date": "2026-12-20",
+      "p": 0.28880122164,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-20:builder:balanced"
+    },
+    {
       "kind": "builder",
       "tier": "higher",
       "date": "2026-12-20",
-      "p": 0.211750439592,
-      "y": 0,
+      "p": 0.20739649351199999,
+      "y": 1,
       "base_p": 0,
       "nlegs": 2,
       "legs": 2,
       "key": "2026-12-20:builder:higher"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-20",
+      "p": 0.20521225692300002,
+      "y": 0,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-20:builder:higher:2"
+    },
+    {
+      "kind": "builder",
+      "tier": "higher",
+      "date": "2026-12-20",
+      "p": 0.19023543808,
+      "y": 1,
+      "base_p": 0,
+      "nlegs": 2,
+      "legs": 2,
+      "key": "2026-12-20:builder:higher:3"
     }
   ],
   "notes": [

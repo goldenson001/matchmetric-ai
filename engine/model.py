@@ -6,7 +6,7 @@ from statistics import mean, pstdev
 from .identity import family, team, moment
 from .evidence import summarize
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 PARAMS = [
     {"name": "balanced", "shrink": 6, "recent": 12, "h2h": .08},
     {"name": "recent", "shrink": 4, "recent": 7, "h2h": .06},
@@ -193,8 +193,9 @@ def split_time(items,ratio=.78,gap_hours=6):
     test=[x for x in items if moment(x["start"])>=split]
     return train[-160:],test[-200:]
 
-def tune(history,research=None):
-    research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])}
+def tune(history,research=None,multisport=None):
+    research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])} if (research or {}).get("engine_version")==VERSION else {}
+    other=(multisport or {}).get("leagues",{}) if (multisport or {}).get("model_version")==VERSION else {}
     groups=defaultdict(list)
     for e in sorted((e for e in history if valid(e)),key=lambda e:(e["start"],event_key(e))):groups[family(e["league"])].append(e)
     models={};reports={}
@@ -259,6 +260,19 @@ def tune(history,research=None):
                 "builder_markets":{k:{"n":len(v),"brier":round(avg([(p-y)**2 for p,y in v],0),4),
                 "observed":round(avg([y for p,y in v],0),4),"mean_probability":round(avg([p for p,y in v],0),4),"confidence_bins":summarize([("yes",p,y) for p,y in v])} for k,v in builder_validation.items()},
                 "validation_end":training[-1]["start"] if training else None,"holdout_start":holdout[0]["start"] if holdout else None}
+        # Only same league, same exact model and recent completed test season.
+        # This is separate evidence, not merged results or inflated live sample counts.
+        ext=research.get(league,{}) or other.get(league,{})
+        try:
+            age=(dt.datetime.now(dt.timezone.utc).date()-dt.date.fromisoformat(ext["test_last_date"])).days
+            if 2<=age<=730:
+                extra=ext.get("ticket_evidence",{}).get(params["name"],{})
+                for kind in ("markets","builder_markets"):
+                    for k,v in extra.get(kind,{}).items():
+                        slot=report[kind].setdefault(k,{"n":0})
+                        slot["historical_confidence_bins"]=v
+                        slot["historical_source"]=("OpenFootball" if league in research else league.upper()+" historical score research")+" "+str(ext["test_season"])+" · "+params["name"]
+        except (ValueError,TypeError,KeyError):pass
         models[league]=params;reports[league]=report
         for alias in {x["league"] for x in items}:models[alias]=params;reports[alias]=report
     return models,reports

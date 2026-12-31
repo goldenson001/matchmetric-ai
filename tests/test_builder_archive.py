@@ -12,7 +12,7 @@ class BuilderArchiveTests(unittest.TestCase):
     def test_joint_probabilities_and_correlation(self):
         c=self.ctx()
         p=builder.probabilities(c)
-        self.assertEqual(len(p),25)
+        self.assertEqual(len(p),27)
         singles={m["id"]:{o["id"]:o["p"] for o in m["outcomes"]} for m in model.football_markets(c)}
         for key,v in p.items():
             legs=builder.TEMPLATES[key]
