@@ -9,10 +9,13 @@ assert.equal(L.actual({id:'result'},2,1),'home');assert.equal(L.actual({id:'btts
 assert.equal(L.matchEspn(row,event('post',true,null,'0'),now),null);
 assert.equal(L.matchEspn(row,event('post',true,'2','1','After extra time'),now),null);
 assert.equal(L.matchEspn({...row,away_id:'99'},event('post',true,'2','1'),now),null);
-assert.equal(L.matchEspn({...row,start:'2026-12-31T15:00:00Z'},event('post',true,'2','1'),now),null);
+assert.equal(L.matchEspn({...row,start:'2026-12-31T15:00:00Z'},event('post',true,'2','1'),now).state,'final');
+assert.equal(L.matchEspn({...row,start:'2026-12-31T23:00:00Z'},event('post',true,'2','1'),now),null);
 assert.equal(L.merge(final,live),final);
 assert.equal(L.display({...row,settled:{home:3,away:1}},final).home,3);
 assert.equal(L.groups([row],now).size,1);assert.equal(L.groups([row],now-4*3600000).size,0);
 assert.equal(L.groups([{...row,settled:{home:1,away:1}}],now).size,0);
 assert.equal(L.count(''),null);assert.equal(L.count(0),0);
 console.log('Live score identity, score, status, and settlement assertions passed.');
+
+for(const [h,a,expected] of [[2,1,['yes','no','yes']],[0,0,['yes','yes','no']],[1,2,['no','yes','yes']],[2,2,['yes','yes','no']]])assert.deepEqual(['dc_1X','dc_X2','dc_12'].map(id=>L.actual({id},h,a)),expected);

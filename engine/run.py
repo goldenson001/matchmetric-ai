@@ -3,7 +3,7 @@ import datetime as dt
 import gzip,json,os,re,tempfile,urllib.request,hashlib
 from pathlib import Path
 from collections import defaultdict
-from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES
+from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
 from . import archive,builder,free_odds,tickets,college_history,availability,edition
@@ -48,21 +48,25 @@ def settle(ledger,history):
     for k,row in ledger.items():
         if row.get("superseded_by"):continue
         e=final.get(row.get("fixture_key",k))
-        if e and (row["home_id"],row["away_id"],row["start"])!=(e["home_id"],e["away_id"],e["start"]):continue
+        if e:
+            if (str(row["home_id"]),str(row["away_id"]))!=(str(e["home_id"]),str(e["away_id"])):continue
+            # A stable provider event ID and both team IDs survive a modest kickoff correction.
+            # Never settle a forecast made after the corrected kickoff or a long reschedule.
+            if abs((moment(row["start"])-moment(e["start"])).total_seconds())>6*3600:continue
         if not e:
             # Alias only across different provider leagues with same competition,
             # exact normalized team identities, kickoff within the tolerance.
             candidates=[x for x in identities.get(signature(row),[]) if x["league"]!=row["league"] and same_fixture(row,x)]
             if len(candidates)!=1:continue
             e=candidates[0]
-        if moment(row.get("forecast_at",row["start"]))>=moment(row["start"]) and row.get("forecast_at"):continue
+        if moment(row.get("forecast_at",row["start"]))>=min(moment(row["start"]),moment(e["start"])) and row.get("forecast_at"):continue
         h,a=score(e);prior=row.get("settled")
-        if prior and (prior["home"],prior["away"])==(h,a):
-            builder.settle_forecast(row,h,a);continue
-        if prior:
-            row.setdefault("settlement_corrections",[]).append(prior)
+        if not prior or (prior["home"],prior["away"])!=(h,a):
+            if prior:row.setdefault("settlement_corrections",[]).append(prior)
+            row["settled"]={"home":h,"away":a,"settled_at":now_iso(),"result_source":e.get("source"),"result_key":event_key(e),"result_start":e["start"]}
         row.pop("inactive",None)
-        row["settled"]={"home":h,"away":a,"settled_at":now_iso(),"result_source":e.get("source"),"result_key":event_key(e)}
+        # Recompute market actuals even when a score was previously settled.
+        # Forecasts and original result timestamps remain immutable.
         for m in row["markets"]:
             y=actual(m,h,a)
             m["actual"]=y if y in {x["id"] for x in m["outcomes"]} else None
@@ -171,11 +175,14 @@ def main():
     history=read_gz(STATE/"history.json.gz",[])
     ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
-    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried)
+    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried,quick=bool(history))
     lineups,lineup_status=availability.collect(upcoming)
     nfl_reports=read_json(PUBLIC/"nfl-injury-research.json",{})
     odds_state=read_gz(STATE/"free-odds.json.gz",{})
     odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
+    recovered=recover_finals(ledger,raw_history,now_iso())
+    if recovered:
+        raw_history=sorted({event_key(e):e for e in [*raw_history,*recovered]}.values(),key=lambda e:e["start"])
     merged_history,college_merge=college_history.merge(raw_history,college_history.lookup(now_iso()))
     hist,integrity=dedupe_finals(merged_history)
     integrity["college_history"]=college_merge

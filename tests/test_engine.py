@@ -53,6 +53,19 @@ class EngineTest(unittest.TestCase):
         out=run.performance(ledger,{})
         self.assertEqual(out['events_settled'],1)
         self.assertGreater(out['markets_settled'],0)
+    def test_double_chance_truth_table_and_repair(self):
+        x=e(62);_,markets=model.predict(x,self.hist,model.PARAMS[0]);r={**x,'markets':markets,'forecast_at':e(61)['start']}
+        ledger={model.event_key(x):r};run.settle(ledger,[x]);frozen=r['settled'].copy()
+        for h,a,expected in [(2,1,('yes','no','yes')),(0,0,('yes','yes','no')),(1,2,('no','yes','yes')),(2,2,('yes','yes','no'))]:
+            self.assertEqual(tuple(model.actual({'id':'dc_'+k},h,a) for k in ('1X','X2','12')),expected)
+        dc=next(m for m in markets if m['id']=='dc_12');dc['actual']='no';run.settle(ledger,[x]);self.assertEqual(dc['actual'],'yes');self.assertEqual(r['settled'],frozen)
+    def test_stable_id_kickoff_revision(self):
+        x=e(62);_,markets=model.predict(x,self.hist,model.PARAMS[0]);r={**x,'markets':markets,'forecast_at':e(61)['start']}
+        ledger={model.event_key(x):r};actual={**x,'start':(dt.datetime.fromisoformat(x['start'])+dt.timedelta(hours=1)).isoformat()}
+        run.settle(ledger,[actual]);self.assertEqual(r['settled']['result_start'],actual['start']);self.assertEqual(r['start'],x['start'])
+        late={**x,'markets':markets,'forecast_at':(dt.datetime.fromisoformat(x['start'])-dt.timedelta(minutes=30)).isoformat()}
+        earlier={**x,'start':(dt.datetime.fromisoformat(x['start'])-dt.timedelta(hours=1)).isoformat()}
+        run.settle({model.event_key(x):late},[earlier]);self.assertNotIn('settled',late)
     def test_provider_rejects_bad_scores(self):
         self.assertIsNone(feed.parse_score(''))
         self.assertIsNone(feed.parse_score(None))

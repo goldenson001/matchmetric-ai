@@ -13,7 +13,7 @@ function matchEspn(row,evt,now){
  if(!h?.team||!a?.team||!c)return null;
  const start=Date.parse(c.date||evt.date),original=Date.parse(row.start);
  if(!Number.isFinite(start)||!Number.isFinite(original))return null;
- const direct=!alias[row.league]&&String(row.id)===String(evt.id)&&String(row.home_id)===String(h.team.id)&&String(row.away_id)===String(a.team.id)&&start===original;
+ const direct=!alias[row.league]&&String(row.id)===String(evt.id)&&String(row.home_id)===String(h.team.id)&&String(row.away_id)===String(a.team.id)&&Math.abs(start-original)<=21600000&&(!row.forecast_at||Date.parse(row.forecast_at)<Math.min(start,original));
  const alt=alias[row.league]&&normalize(row.home)===normalize(h.team.displayName||h.team.name)&&normalize(row.away)===normalize(a.team.displayName||a.team.name)&&Math.abs(start-original)<=900000;
  if(!direct&&!alt)return null;
  const s=c.status||evt.status||{},t=s.type||{},detail=[t.name,t.description,t.detail,t.shortDetail].filter(Boolean).join(' ').toLowerCase();

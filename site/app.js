@@ -25,6 +25,8 @@ function section(title,link,label){return el('div',{class:'sectionhead'},el('h2'
 function empty(title,details,glyph='◉'){return el('div',{class:'empty'},el('div',{class:'glyph'},glyph),el('h3',{},title),el('p',{},details))}
 function badge(t,status=''){return el('span',{class:'badge '+status},t)}
 function warning(){
+ const dparts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const today=['year','month','day'].map(k=>dparts.find(p=>p.type===k).value).join('-');
+ if(D.date&&D.date!==today)return el('div',{class:'banner'},'Daily edition is delayed. Showing '+D.date+' until today’s verified edition is available.');
  if(D.status==='initializing')return el('div',{class:'banner'},'First data collection is pending. No demonstration or fabricated predictions are shown.');
  if(D.status==='source_unavailable')return el('div',{class:'banner'},'Source retrieval failed. Current data is unavailable; retained records are not presented as newly collected fixtures.');
  const age=D.generated_at?(Date.now()-Date.parse(D.generated_at))/3600000:Infinity;
@@ -50,19 +52,18 @@ function parlayCard(p){
 function defaultParlays(){return D.parlays?.length?D.parlays:[{tier:'conservative',label:'Conservative',legs:[]},{tier:'balanced',label:'Balanced',legs:[]},{tier:'higher',label:'Higher risk',legs:[]}]}
 function best(m){
  const allowed=['result','btts','total_2.5','dc_1X','dc_X2','dc_12'];
- const selections=(m.markets||[]).filter(x=>allowed.includes(x.id)).flatMap(x=>x.outcomes.filter(y=>!x.id.startsWith('dc_')||y.id==='yes').map(y=>({market:x.label,...y})));
+ const selections=(m.markets||[]).filter(x=>allowed.includes(x.id)).flatMap(x=>x.outcomes.filter(y=>!x.id.startsWith('dc_')||y.id==='yes').map(y=>({market:x.label,market_id:x.id,line:x.line,...y})));
  return selections.sort((a,b)=>b.p-a.p)[0];
 }
 function liveFor(m){return MatchLive.display(m,liveScores.get(MatchLive.key(m)))}
 function resultLabel(h,a){return h>a?'Home win · Away loss':h<a?'Away win · Home loss':'Draw'}
 function scoreBoard(m){
  const v=liveFor(m),has=Number.isInteger(v.home)&&Number.isInteger(v.away);
- const result=(m.markets||[]).find(x=>x.id==='result'),top=result&&[...result.outcomes].sort((a,b)=>b.p-a.p)[0];
- const actual=has?MatchLive.actual({id:'result'},v.home,v.away):null;
+ const pick=best(m),actual=has&&pick?MatchLive.actual({id:pick.market_id,line:pick.line},v.home,v.away):null;
  const stale=v.state==='live'&&v.observed_at&&Date.now()-Date.parse(v.observed_at)>180000;
  const state=v.state==='final'?'Final':v.state==='live'?(stale?'Last live score':'LIVE'):v.state==='inactive'?'Postponed / void':Date.now()>=Date.parse(m.start)?'Awaiting score':'Scheduled';
  return el('div',{class:'score-status'},el('div',{class:'score-top'},badge(state,v.state==='live'&&!stale?'live-badge':v.state==='inactive'?'warn':''),has?el('strong',{class:'match-score'},v.home+' : '+v.away):null),
- v.state==='final'&&has?el('div',{class:'score-result'},resultLabel(v.home,v.away),top?badge(top.id===actual?'Result prediction won':'Result prediction lost',top.id===actual?'':'lost'):null):null,
+ v.state==='final'&&has?el('div',{class:'score-result'},resultLabel(v.home,v.away),pick&&actual!=null?badge(pick.label+' · '+(pick.id===actual?'Won':'Lost'),pick.id===actual?'':'lost'):null):null,
  el('small',{class:'score-source'},v.detail&&v.state==='live'?v.detail+' · ':'',v.observed_at?'Updated '+clock(v.observed_at)+' · '+(v.source||'Score provider'):v.state==='inactive'?(v.detail||'Provider marked inactive'):null,v.state==='final'&&!v.certified?' · Awaiting archive settlement':'' ));
 }
 function historyBlocks(m){
@@ -169,7 +170,7 @@ function sources(){
  if(D.coverage.length)add(el('div',{class:'card coverage-list'},D.coverage.map(c=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},ICON[c.sport]+' '+c.name),el('span',{class:'label'},int(c.events)+' parsed in this run'+(c.last_error?' · '+c.last_error:''))),badge(c.today_ok?'Reporting':'Unavailable',c.today_ok?'':'warn')))));
  else add(empty('Source coverage pending','The first successful pipeline run will display actual provider responses.'));
  add(section('Free-tier data integration'),el('div',{class:'card'},el('h3',{},'Optional bookmaker quotes'),el('p',{class:'note'},'The Odds API: '+(D.free_odds?.status||'not configured')+' · '+int(D.free_odds?.matched)+' additional moneylines and '+int(D.free_odds?.additional_market_quotes)+' BTTS/total quotes this run. Free plan only; capped at 350 local credits per month. No same-match combination prices are supplied.')));
- add(section('Schedule'),el('div',{class:'card'},el('h3',{},'Independent automation'),el('p',{class:'note'},'Runs at 00:12, 06:17, 12:17 and 18:17 Europe/Brussels time through GitHub Actions. The first run targets publication by 00:30; runner delays or source failures can delay it. Evening runs also archive early next-day fixtures before kickoff. No ChatGPT session is needed. The daily prediction list stays unchanged until the next successful local-day edition. Live score observations refresh independently in your browser about every minute while this page is visible; confirmed final results are archived by scheduled runs.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai',target:'_blank',rel:'noopener noreferrer'},'Source repository')));
+ add(section('Schedule'),el('div',{class:'card'},el('h3',{},'Independent automation'),el('p',{class:'note'},'Runs at 00:07, 00:37, 01:17 and 02:17, then every two hours through GitHub Actions, Europe/Brussels time. The first run targets publication by 00:30; runner delays or source failures can delay it. Evening runs also archive early next-day fixtures before kickoff. No ChatGPT session is needed. The daily prediction list stays unchanged until the next successful local-day edition. Live score observations refresh independently in your browser about every minute while this page is visible; confirmed final results are archived by scheduled runs.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai',target:'_blank',rel:'noopener noreferrer'},'Source repository')));
 }
 function outcome(m,o){return el('div',{class:'outcome'},el('span',{},o.label+(m.actual===o.id?' ✓':'')),el('span',{},fmt(o.p)),bar(o.p))}
 function showMatch(m){

@@ -10,9 +10,11 @@ on:
       - 'tests/**'
       - '.github/workflows/autonomous.yml'
   schedule:
-    - cron: '12 0 * * *'
+    - cron: '7,37 0 * * *'
       timezone: Europe/Brussels
-    - cron: '17 6,12,18 * * *'
+    - cron: '17 1,2,4,6,8,10,14,16,18,20,22 * * *'
+      timezone: Europe/Brussels
+    - cron: '17 12 * * *'
       timezone: Europe/Brussels
 permissions:
   contents: read
@@ -39,28 +41,30 @@ jobs:
           node tests/live.test.js
           node --check site/app.js
       - name: Bounded CC0 historical backfill and research validation
-        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
+        if: github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'
         continue-on-error: true
         run: |
           python -m engine.historical --limit 12
           python -m engine.research --all
       - name: Bounded multi-sport score research
-        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
+        if: github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'
         continue-on-error: true
         run: |
           python -m engine.multisport --limit 5
           python -m engine.multisport_research
       - name: Verify open odds and goal-timing research snapshots
-        if: github.event_name != 'schedule' || github.event.schedule != '12 0 * * *'
+        if: github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'
         continue-on-error: true
         run: |
           python -m engine.open_research
           python -m engine.btts_price_research
           python -m engine.euro_odds_research
       - name: Collect licensed NFL injury-report observations
+        if: github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'
         continue-on-error: true
         run: python -m engine.nfl_open_data
       - name: Refresh college basketball completed-score source
+        if: github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'
         continue-on-error: true
         run: |
           python -m pip install --only-binary=:all: pyarrow==25.0.1

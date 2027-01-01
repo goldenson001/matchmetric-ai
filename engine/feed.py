@@ -157,9 +157,9 @@ def forecast_window(e,today,now):
     """Evening run can freeze early next-day events that midnight might miss."""
     start=moment(e["start"]).astimezone(TZ);local=now.astimezone(TZ)
     return e["status"]=="scheduled" and start>local and (start.date()==today or
-        (local.hour>=18 and start.date()==today+dt.timedelta(days=1) and start.hour<1))
+        (local.hour>=18 and start.date()==today+dt.timedelta(days=1) and start.hour<6))
 
-def gather(history, today, queried=None):
+def gather(history, today, queried=None, quick=False):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
     Separate current slate retrieval from historical collection: historical date ranges
     are not universally supported. No bypass of access restrictions.
@@ -216,7 +216,7 @@ def gather(history, today, queried=None):
 
     # Use most recent missing days first for today's leagues. Cache older successfully
     # queried days; avoid high-volume multi-day requests and do not retry access denials.
-    budget=210
+    budget=40 if quick else 210
     jobs=[]
     active_leagues=[l for l in LEAGUES if l[2] in active and l[2] not in blocked]
     rest=[l for l in LEAGUES if l[2] not in active and l[2] not in blocked]
@@ -374,4 +374,28 @@ def fetch_nhl(today,bootstrap):
                                "home_id":str(h["id"]),"away_id":str(a["id"]),"home":hm.strip(),"away":am.strip(),"home_score":hs if final else None,"away_score":as_ if final else None,"source":"NHL public league schedule","source_url":url,"quote":None})
                 except (TypeError,KeyError,ValueError):continue
         start+=dt.timedelta(days=7)
+    return out
+
+
+def recover_finals(ledger,history,now,limit=24):
+    """Bounded direct event lookup for missed finals, never guess or match by name."""
+    known={event_key(e) for e in history if valid(e)}
+    leagues={l[2]:l for l in LEAGUES}; jobs=[]; at=moment(now)
+    for r in ledger.values():
+        if r.get("settled") or r.get("inactive") or r.get("superseded_by") or r.get("fixture_key",event_key(r)) in known or r["league"] not in leagues:continue
+        age=at-moment(r["start"])
+        if dt.timedelta(hours=3)<=age<=dt.timedelta(days=7):jobs.append(r)
+    def fetch(r):
+        l=leagues[r["league"]]
+        if not str(r["id"]).isdigit():return None
+        data=request(f"{BASE}/{l[1]}/{l[2]}/summary?event={r['id']}")
+        e=parse_event(data.get("header",{}),l)
+        if e and valid(e) and event_key(e)==event_key(r) and (e["home_id"],e["away_id"])==(str(r["home_id"]),str(r["away_id"])) and abs((moment(e["start"])-moment(r["start"])).total_seconds())<=21600:return e
+    out=[]
+    with cf.ThreadPoolExecutor(max_workers=3) as pool:
+        for f in cf.as_completed([pool.submit(fetch,r) for r in sorted(jobs,key=lambda r:r["start"],reverse=True)[:limit]]):
+            try:
+                e=f.result()
+                if e:out.append(e)
+            except Exception:continue
     return out

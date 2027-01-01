@@ -75,7 +75,10 @@ def merge(primary,imported):
     for e in imported:
         k=event_key(e)
         if k in existing:
-            if fact(existing[k])!=fact(e):conflicts.add(k)
+            a,b=fact(existing[k]),fact(e)
+            # Exact event ID, team IDs and scores with a short kickoff revision
+            # are corroboration, not a conflicting score. Prefer the live source.
+            if a[:2]!=b[:2] or a[3:]!=b[3:] or abs((a[2]-b[2]).total_seconds())>21600:conflicts.add(k)
             else:matched+=1
         else:existing[k]=e;added+=1
     return [e for k,e in existing.items() if k not in conflicts],{"added":added,"matched":matched,"conflicting_event_ids":len(conflicts)}
