@@ -307,8 +307,9 @@ def main():
     display_hist,_=dedupe_finals(display_hist+extra_history)
     def supplemental(m):
         candidate=deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))
-        base=m.get("display_history") or m.get("context") or {}
-        result={k:(candidate[k] if len(candidate[k])>=len(base.get(k,[])) else base[k]) for k in ("home_form","away_form","h2h")}
+        # Authoritative recomputation must not revive conflicting/duplicated
+        # records from an earlier display snapshot.
+        result=candidate
         return {**result,"scope":"Verified completed scores from available league and cross-division archives before the forecast cutoff; supplemental display, not revised model inputs.","observed_at":now_iso()}
     for m in rows:
         m["display_history"]=supplemental(m)

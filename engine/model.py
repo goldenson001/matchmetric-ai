@@ -77,6 +77,16 @@ def display_form(e,history,as_of):
     fixture has insufficient data for a model forecast."""
     cutoff=min(moment(e["start"]),moment(as_of))-dt.timedelta(hours=6)
     hist=sorted((x for x in history if valid(x) and family(x["league"])==family(e["league"]) and moment(x["start"])<=cutoff),key=lambda x:x["start"])
+    # NBA/NHL/football/college teams cannot play the same opponent twice on
+    # a UTC date in the relevant schedule. Cross-feed kickoff offsets may
+    # defeat timestamp dedupe, so reject conflicting daily observations.
+    if e["sport"]!="baseball":
+        groups={}
+        for x in hist:
+            key=(x["start"][:10],*sorted((model_team(x,"home"),model_team(x,"away"))))
+            groups.setdefault(key,[]).append(x)
+        # Reversed venue is itself conflicting evidence, not a second result.
+        hist=sorted((v[-1] for v in groups.values() if len({(model_team(x,"home"),x["home_score"],x["away_score"]) for x in v})==1),key=lambda x:x["start"])
     h,a=model_team(e,"home"),model_team(e,"away")
     def form(t):
         result=[]

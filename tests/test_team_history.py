@@ -29,3 +29,9 @@ class TeamSchedule(unittest.TestCase):
         base={'sport':'football','league':'espn:all','id':'a','home':'Newcastle Jets','away':'Wellington Phoenix','home_id':'1','away_id':'2','status':'final','home_score':2,'away_score':1,'start':'2024-01-01T10:00:00Z'}
         game={**base,'id':'b','start':'2024-03-01T10:00:00Z','status':'scheduled'}
         self.assertEqual(len(supplement(game,[base],[],game['start'])['h2h']),1)
+    def test_conflicting_daily_observations(self):
+        rows=t.parse_espn({'events':[self.event()]},('espn','basketball','nba','23','2024'))
+        a=rows[0];b={**a,'id':'124','start':'2024-01-02T20:00:00+00:00'}
+        fixture={**a,'start':'2024-01-03T18:00:00+00:00','status':'scheduled'}
+        self.assertEqual(len(model.display_form(fixture,[a,b],fixture['start'])['home_form']),1)
+        self.assertEqual(model.display_form(fixture,[a,{**b,'home_score':104}],fixture['start'])['h2h'],[])
