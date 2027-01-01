@@ -34,6 +34,12 @@ def errors(ledger,tickets,dashboard,previous=None,stat_cache=None):
             require(len(live)<=48,key+': too many live observations')
             require(all(moment(v['observed_at'])>=moment(r['start']) and type(v['home']) is int and type(v['away']) is int and min(v['home'],v['away'])>=0 for v in live),key+': invalid live observation')
             require(all(moment(a['observed_at'])<moment(b['observed_at']) for a,b in zip(live,live[1:])),key+': live observation time order')
+            ht=r.get("halftime_shadow")
+            if ht:
+                from .live_research import forecast as ht_forecast
+                source=next((v for v in live if v.get("observed_at")==ht.get("observed_at")),None)
+                pristine={k:v for k,v in r.items() if k not in ("settled","inactive","superseded_by")}
+                require(source is not None and ht_forecast(pristine,source)==ht,key+": invalid halftime shadow")
             shadow=r.get('challenger')
             if shadow:
                 require(moment(shadow['forecast_at'])==moment(r['forecast_at']) and moment(shadow['history_cutoff'])<=moment(shadow['forecast_at'])-dt.timedelta(hours=6),key+': invalid challenger timestamp')
@@ -147,7 +153,7 @@ def main():
         if not path.endswith('.json.gz'):continue
         old=json.loads(gzip.decompress(subprocess.check_output(['git','show','HEAD:'+path],cwd=root)))
         for key,row in old['matches'].items():
-            if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key]) or row.get('challenger')!=ledger[key].get('challenger') or ledger[key].get('live_observations',[])[:len(row.get('live_observations',[]))]!=row.get('live_observations',[])):problems.append(key+': archived forecast removed or changed')
+            if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key]) or row.get('challenger')!=ledger[key].get('challenger') or (row.get('halftime_shadow') is not None and row.get('halftime_shadow')!=ledger[key].get('halftime_shadow')) or ledger[key].get('live_observations',[])[:len(row.get('live_observations',[]))]!=row.get('live_observations',[])):problems.append(key+': archived forecast removed or changed')
         for key,t in old['parlays'].items():
             if key not in tickets or t['legs']!=tickets[key]['legs']:problems.append(key+': archived ticket removed or changed')
     try:

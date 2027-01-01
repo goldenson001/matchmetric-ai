@@ -5,6 +5,7 @@ from collections import defaultdict
 from .identity import moment
 from .feed import TZ
 from .model import brier
+from . import live_research
 
 def summarize(rows):
     if not rows:return {"n":0}
@@ -66,7 +67,7 @@ def report(ledger,tickets,dashboard):
     return {"schema":1,"checked_at":dashboard["generated_at"],
             "publication_delay_minutes":max(0,round((edition-target).total_seconds()/60)) if edition.date()==date else None,
             "edition_current":dashboard.get("date")==date.isoformat(),
-            "overdue_scores":dict(overdue),"unsettled_stats":dict(final_stat_pending),"stat_pending_matches":len(stat_matches),"stat_overdue_matches":len(stat_overdue),"live_research":dict(live),
+            "overdue_scores":dict(overdue),"unsettled_stats":dict(final_stat_pending),"stat_pending_matches":len(stat_matches),"stat_overdue_matches":len(stat_overdue),"live_research":dict(live),"halftime_shadow":live_research.evaluate(ledger),
             "market_metrics":{k:summarize(v) for k,v in sorted(markets.items())},
             "same_time_prices":{k:{"n":len(v),"model_brier":sum(x[0] for x in v)/len(v),"market_brier":sum(x[1] for x in v)/len(v)} for k,v in quote_scores.items()},
             "tickets":dict(ticket_stats)}

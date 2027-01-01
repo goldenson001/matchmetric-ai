@@ -278,7 +278,10 @@ def main():
         if p.get("status") != "void":
             if any(any(same_fixture(ledger.get(leg["event_key"],{}),e) for e in inactive) for leg in p["legs"]):
                 p["status"]="void"
-    edition.observe(ledger,observations,now_iso())
+    from . import live_research
+    live_now=now_iso()
+    edition.observe(ledger,observations,live_now)
+    live_research.capture(ledger,live_now)
     for r in rows:
         updated=ledger.get(r.get("key"),{})
         for k in ("settled","inactive","superseded_by","live_status"):
