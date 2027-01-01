@@ -50,9 +50,9 @@ def fixed_rows(previous, current, ledger):
     return out
 
 def fixed_cards(previous, ledger):
-    index={(t.get("date"),t.get("kind","standard"),t.get("tier"),t.get("slot",1)):t for t in ledger.values()}
+    index={(t.get("date"),t.get("kind","standard"),t.get("tier"),t.get("slot",1),t.get("minimum_quoted_decimal")):t for t in ledger.values()}
     return [{**c,**({"status":index[k]["status"]} if c.get("legs") and k in index else {})} for c in previous
-            for k in [(c.get("date"),c.get("kind","standard"),c.get("tier"),c.get("slot",1))]]
+            for k in [(c.get("date"),c.get("kind","standard"),c.get("tier"),c.get("slot",1),c.get("minimum_quoted_decimal"))]]
 
 def explorer(day, forecasts, missing, observations, previous, now):
     """Retain all observed fixtures for the local day; no retrospective forecast."""

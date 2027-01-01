@@ -19,3 +19,8 @@ assert.equal(L.count(''),null);assert.equal(L.count(0),0);
 console.log('Live score identity, score, status, and settlement assertions passed.');
 
 for(const [h,a,expected] of [[2,1,['yes','no','yes']],[0,0,['yes','yes','no']],[1,2,['no','yes','yes']],[2,2,['yes','yes','no']]])assert.deepEqual(['dc_1X','dc_X2','dc_12'].map(id=>L.actual({id},h,a)),expected);
+const fav=require('../site/favorites.js');
+const markets=[{id:'total_2.5',line:2.5,outcomes:[{id:'yes',p:.61},{id:'no',p:.39}]},{id:'total_5.5',line:5.5,outcomes:[{id:'no',p:.98},{id:'yes',p:.02}]}];
+require('assert').equal(fav.favorite(markets,{reference:2.5}).market.id,'total_2.5');
+require('assert').equal(fav.favorite([{id:'ext_combo',outcomes:[{id:'no',p:.9},{id:'yes',p:.1}]}],{affirmative:true}).outcome.id,'yes');
+require('assert').equal(fav.favorite([{id:'correct_score',outcomes:[{id:'other',p:.35},{id:'1-0',p:.16}]}],{exclude:['other']}).outcome.id,'1-0');

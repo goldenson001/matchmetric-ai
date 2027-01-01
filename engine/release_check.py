@@ -5,7 +5,7 @@ from .identity import moment
 from .model import actual
 from .builder import matches
 from .archive import load
-from . import expanded
+from . import expanded,tickets as ticket_policy
 
 def probabilities(row):
     return {m['id']:tuple((o['id'],o['p']) for o in m['outcomes']) for m in row['markets']}
@@ -49,6 +49,13 @@ def errors(ledger,tickets,dashboard,previous=None):
         try:
             ids=[l['event_key'] for l in t['legs']];require(len(ids)>=2 and len(ids)==len(set(ids)),key+': duplicated/insufficient legs')
             product=math.prod(l['p'] for l in t['legs']);require(abs(t['joint_estimate']-product)<.00001,key+': joint probability mismatch')
+            if t.get('minimum_quoted_decimal') is not None:
+                quote=[l.get('quote') for l in t['legs']]
+                require(t['minimum_quoted_decimal']==2.0,key+': wrong price floor')
+                require(all(q and q.get('provider') in ticket_policy.verified_quotes(l,t['generated_at']) for q,l in zip(quote,t['legs'])),key+': missing or stale quote')
+                if all(quote):
+                    price=math.prod(q['decimal'] for q in quote)
+                    require(len({q['provider'] for q in quote})==1 and price>=2.0 and abs(t['quoted_combined_decimal']-round(price,3))<1e-8,key+': invalid quoted total')
             leg_results=[];void=False
             for l in t['legs']:
                 r=ledger[l['event_key']];require(moment(t['generated_at'])<moment(r['start']),key+': late ticket')

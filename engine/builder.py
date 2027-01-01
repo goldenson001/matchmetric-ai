@@ -105,10 +105,10 @@ def candidates(rows,active_keys,now):
                 "fixture_signature":signature(r),"forecast_at":b["forecast_at"]})
     return options
 
-def select_tickets(rows,day,ledger,active_keys,now):
+def select_tickets(rows,day,ledger,active_keys,now,minimum=None):
     from .history_review import filter_legs
-    return compose(filter_legs(candidates(rows,active_keys,now),rows),day,ledger,"builder",POLICIES["builder"],now)
-def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None):
+    return compose(filter_legs(candidates(rows,active_keys,now),rows),day,ledger,"builder",POLICIES["builder"],now,minimum=minimum)
+def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None,minimum=None):
     """Live publication requires independent ticket-level evidence, not just
     per-combination hit rates. None is reserved for retrospective replay."""
     eligible=True
@@ -117,7 +117,7 @@ def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None):
         eligible=v.get("n",0)>=30 and v.get("observed",0)>=v.get("mean_estimate",1)-.08
     options=[x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS] if eligible else []
     from .history_review import filter_legs
-    cards=compose(filter_legs(options,rows),day,ledger,"btts_win",POLICIES["btts_win"],now)
+    cards=compose(filter_legs(options,rows),day,ledger,"btts_win",POLICIES["btts_win"],now,minimum=minimum)
     if not eligible:
         for card in cards:
             if not card["legs"]:

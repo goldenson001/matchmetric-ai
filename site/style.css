@@ -25,3 +25,5 @@
 @media(max-width:410px){.match-history{grid-template-columns:1fr}.match-history .history-block:last-child{grid-column:auto}}
 
 .market-preview{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;text-align:left}.market-preview>div{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--border,#263343);border-radius:8px}.market-preview span{font-size:.82rem;opacity:.85}.market-explorer{display:grid;gap:12px}.market-explorer>details>summary{cursor:pointer;font-weight:650;margin-bottom:12px}.market-explorer .markets{margin-top:8px}
+
+.favorite-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.favorite-head>div:first-child{display:grid;gap:4px}.favorite-head>div:last-child{text-align:right}.favorite-card details{margin-top:8px}.favorite-card summary{cursor:pointer;font-size:.85rem;opacity:.8}.favorite-card .pnum{font-size:1.1rem}

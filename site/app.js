@@ -38,6 +38,7 @@ function parlayCard(p){
  const cls=p.tier||'conservative', legs=p.legs||[];
  let range=p.kind==='btts_win'?'Two football matches · 35%+ per combination':p.kind==='builder'?(cls==='conservative'?'65%+ per same-match combination':cls==='balanced'?'50–64.9% per combination':'35–49.9% per combination'):(cls==='conservative'?'85%+ each leg':cls==='balanced'?'80–84.9% each leg':'70–79.9% each leg');
  if(p.threshold_basis==='joint')range='Two fixtures · '+fmt(p.target_min)+(p.target_max>=1?'+':'–'+fmt(p.target_max))+' combined model estimate · '+fmt(p.min_leg_probability)+'+ per leg';
+ if(p.minimum_quoted_decimal)range+=' · minimum '+p.minimum_quoted_decimal.toFixed(2)+' quoted decimal';
  const body=el('div',{class:'parlaybody'});
  if(!legs.length)body.append(el('div',{class:'parlayempty'},el('strong',{},'No qualifying parlay'),el('p',{},p.reason||'Awaiting eligible forecasts.')));
  else{
@@ -45,7 +46,7 @@ function parlayCard(p){
  body.append(el('div',{class:'joint'},el('div',{},el('small',{},'Combined estimate (independence assumption)'),el('div',{},el('strong',{},fmt(p.joint_estimate)))),badge(p.status||'pending',p.status==='lost'?'lost':p.status==='won'?'':'warn')));
  if(p.dependence_lower_bound!=null)body.append(el('small',{},'Dependence bounds (assuming calibrated legs): '+fmt(p.dependence_lower_bound)+'–'+fmt(p.dependence_upper_bound)));
  if(p.fair_decimal)body.append(el('small',{},'Model-implied fair decimal: '+p.fair_decimal+' (not a bookmaker offer)'));
- body.append(el('small',{},p.quoted_combined_decimal?'Product of same-provider decimal prices: '+p.quoted_combined_decimal:'Combined bookmaker price unavailable.'));
+ body.append(el('small',{},p.quoted_combined_decimal?'Quoted price product at publication: '+p.quoted_combined_decimal.toFixed(2)+' · '+(legs[0]?.quote?.provider||'source'):'Combined bookmaker price unavailable.'));
  }
  return el('div',{class:'card'},el('div',{class:'tierhead'},el('span',{class:'tiermark '+cls},cls==='conservative'?'◈':cls==='balanced'?'≋':'△'),el('div',{},el('h3',{},p.label),el('p',{},range))),body);
 }
@@ -81,14 +82,14 @@ function historySources(m){
 function marketPreview(m){
  const base=m.markets||[];
  const shown=base.filter(x=>['result','btts','total_2.5'].includes(x.id));
- return shown.length?el('div',{class:'market-preview'},shown.map(x=>el('div',{},el('strong',{},x.label),el('span',{},x.outcomes.map(o=>o.label+' '+fmt(o.p)).join(' · '))))):null;
+ return shown.length?el('div',{class:'market-preview'},shown.map(x=>{const f=MatchFavorites.favorite([x]);return el('div',{},el('strong',{},x.label),el('span',{},f?f.outcome.label+' · '+fmt(f.outcome.p):'Unavailable'));})):null;
 }
 function matchRow(m){
  const b=best(m),v=liveFor(m),has=Number.isInteger(v.home)&&Number.isInteger(v.away);
  return el('button',{class:'match expanded-match',type:'button','data-match-key':MatchLive.key(m),on:{click:()=>showMatch(m)}},
  el('div',{class:'matchtime'},clock(m.start),el('small',{},m.league_name)),
  el('div',{class:'teams'},el('span',{class:'teamlabel'},m.home,has?el('strong',{class:'team-score'},v.home):null),el('span',{class:'teamlabel'},m.away,has?el('strong',{class:'team-score'},v.away):null)),
- el('div',{class:'matchpick'},el('strong',{},b?b.label:'Unavailable'),b?b.market:m.reason||'Insufficient evidence'),el('div',{class:'pnum'},b?fmt(b.p):'—'),scoreBoard(m),marketPreview(m),historyBlocks(m),el('span',{class:'small'},(m.markets||[]).length+(m.expanded_markets||[]).length+' market groups · Open full outcome explorer'));
+ el('div',{class:'matchpick'},el('strong',{},b?b.label:'Unavailable'),b?b.market:m.reason||'Insufficient evidence'),el('div',{class:'pnum'},b?fmt(b.p):'—'),scoreBoard(m),marketPreview(m),historyBlocks(m),el('span',{class:'small'},(m.markets||[]).length+(m.expanded_markets||[]).length+' market groups retained · Open favourites'));
 }
 function overview(){
  add(heading('Today’s intelligence','Daily match forecasts, evidence and risk-ranked selections.'),warning()||el('span',{}));
@@ -122,7 +123,7 @@ function renderResults(){
  else target.append(el('div',{class:'matchlist'},items.map(matchRow)));
 }
 function parlays(){
- add(heading('Daily parlays','Risk-ranked candidates, never a guaranteed win.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'New risk tiers apply to the entire two-leg model estimate, with a separate minimum per leg and held-out evidence. Archived tickets retain their original per-leg tiers. A combined estimate is not an empirically established win rate. Prices are displayed only if returned explicitly by the provider. Up to three distinct two-leg tickets per risk tier, with no fixture reused within the standard series. More tickets do not ensure profit; series can overlap.'));
+ add(heading('Daily parlays','New tickets require at least 2.00 in verified same-bookmaker quoted decimal odds.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'New risk tiers apply to the entire two-leg model estimate, with a separate minimum per leg and held-out evidence. Archived tickets retain their original per-leg tiers. A combined estimate is not an empirically established win rate. Prices are displayed only if returned explicitly by the provider. Up to three distinct two-leg tickets per risk tier, with no fixture reused within the standard series. A 2.00 decimal requires more than a 50% win rate for profit at equal stakes, before any costs. More tickets do not ensure profit; series can overlap. Old tickets remain in the archive.'));
  add(el('p',{class:'footnote'},el('a',{href:'data/coverage-policy-replay.json',target:'_blank',rel:'noopener noreferrer'},'Compare original, rejected and revised thresholds on historical results.'),el('span',{},' · '),el('a',{href:'data/championship-cold-replay.json',target:'_blank',rel:'noopener noreferrer'},'Championship limited-history validation')));
  add(section('Recent parlay history','#archive','Full archive'));
  if(D.history_parlays.length)add(el('div',{class:'coverage-list'},D.history_parlays.map(p=>el('div',{class:'card inline'},el('div',{},el('strong',{},p.label+' · '+date(p.date)),el('p',{class:'small'},p.legs.length+' legs · '+fmt(p.joint_estimate)+' combined estimate')),badge(p.status,p.status==='lost'?'lost':p.status==='won'?'':'warn')))));
@@ -191,32 +192,57 @@ function sources(){
  add(section('Schedule'),el('div',{class:'card'},el('h3',{},'Independent automation'),el('p',{class:'note'},'Runs at 00:07, 00:37, and hourly thereafter through GitHub Actions, Europe/Brussels time. Hourly checks increase the opportunities to observe official provider-reported starting elevens. The first run targets publication by 00:30; runner delays or source failures can delay it. Evening runs also archive early next-day fixtures before kickoff. No ChatGPT session is needed. Issued forecasts remain unchanged; newly verified fixtures and new pre-kickoff forecasts can be added during the day. Live score observations refresh independently in your browser about every minute while this page is visible; confirmed final results are archived by scheduled runs.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai',target:'_blank',rel:'noopener noreferrer'},'Source repository')));
 }
 function outcome(m,o){return el('div',{class:'outcome'},el('span',{},o.label+(m.actual===o.id?' ✓':'')),el('span',{},fmt(o.p)),bar(o.p))}
-function marketGroup(m,markets,title,experimental=false){
+function marketGroup(m,markets,title,experimental=false,options={}){
  if(!markets.length)return null;
- return el('details',{class:'card',open:''},el('summary',{},title+' · '+markets.length+' markets'),el('div',{class:'markets'},markets.map(x=>{
-  const v=liveFor(m),resolved=!experimental&&v.state==='final'&&Number.isInteger(v.home)&&Number.isInteger(v.away)?{...x,actual:MatchLive.actual(x,v.home,v.away)}:x;
-  const sorted=[...x.outcomes].sort((a,b)=>b.p-a.p),card=el('div',{class:'market'},el('h3',{},x.label),sorted.slice(0,6).map(o=>outcome(resolved,o)));
-  if(sorted.length>6)card.append(el('details',{},el('summary',{},'Show all '+sorted.length+' outcomes'),sorted.slice(6).map(o=>outcome(resolved,o))));
-  if(experimental)card.append(el('p',{class:'small'},'Research estimate · Locked '+clock(x.forecast_at)+(x.evidence?' · '+(x.evidence.starts?x.evidence.starts+' previous starts':x.evidence.home_n+' / '+x.evidence.away_n+' team games · '+x.evidence.league_n+' league games'):'')),resolved.actual?badge('Settled'):v.state==='final'?badge('Awaiting market result','warn'):null);
+ const picked=MatchFavorites.favorite(markets,options);
+ if(!picked)return null;
+ const {market:x,outcome:o}=picked,v=liveFor(m);
+ const resolved=!experimental&&v.state==='final'&&Number.isInteger(v.home)&&Number.isInteger(v.away)?{...x,actual:MatchLive.actual(x,v.home,v.away)}:x;
+ const fav=el('div',{class:'favorite-head'},el('div',{},el('strong',{},title),el('span',{class:'label'},x.label+' · '+o.label)),el('div',{},el('strong',{class:'pnum'},fmt(o.p)),resolved.actual!=null?badge(resolved.actual===o.id?'Won':'Lost',resolved.actual===o.id?'':'lost'):null));
+ const details=el('details',{},el('summary',{},'All '+markets.length+' markets and outcomes'),el('div',{class:'markets'},markets.map(item=>{
+  const result=!experimental&&v.state==='final'&&Number.isInteger(v.home)&&Number.isInteger(v.away)?{...item,actual:MatchLive.actual(item,v.home,v.away)}:item;
+  const sorted=[...item.outcomes].sort((a,b)=>b.p-a.p),card=el('div',{class:'market'},el('h3',{},item.label),sorted.map(y=>outcome(result,y)));
   return card;
  })));
+ return el('div',{class:'card favorite-card'},fav,experimental?el('p',{class:'small'},'Research estimate'+(x.evidence?' · '+(x.evidence.starts?x.evidence.starts+' previous starts':x.evidence.home_n+' / '+x.evidence.away_n+' team games'):'')):null,details);
 }
 function marketExplorer(m){
  const base=m.markets||[],extra=m.expanded_markets||[],root=el('div',{class:'market-explorer'});
- const group=(title,rows,exp=false)=>{const node=marketGroup(m,rows,title,exp);if(node)root.append(node);};
+ const group=(title,rows,exp=false,opts={})=>{const node=marketGroup(m,rows,title,exp,opts);if(node)root.append(node);};
+ const starts=(xs,p)=>xs.filter(x=>x.id.startsWith(p));
  if(m.sport==='football'){
-  group('Full-time result, BTTS & double chance',base.filter(x=>['result','btts'].includes(x.id)||x.id.startsWith('dc_')));
-  group('Goals, handicaps & correct score',base.filter(x=>!['result','btts','result_btts'].includes(x.id)&&!x.id.startsWith('dc_')));
+  group('Full-time result',base.filter(x=>x.id==='result'));
+  group('Double chance',starts(base,'dc_'),false,{affirmative:true});
+  group('Both teams to score',base.filter(x=>x.id==='btts'));
+  group('Goals · 2.5 line',starts(base,'total_'),false,{reference:2.5});
+  group('Home team goals',starts(base,'home_goals_'),false,{reference:1.5});
+  group('Away team goals',starts(base,'away_goals_'),false,{reference:1.5});
+  group('Handicap',starts(base,'handicap_'),false,{reference:0});
+  group('Correct score',base.filter(x=>x.id==='correct_score'),false,{exclude:['other']});
+  group('BTTS + win',base.filter(x=>x.id==='result_btts').map(x=>({...x,outcomes:x.outcomes.filter(o=>['home_yes','away_yes'].includes(o.id))})));
   group('Result + BTTS',base.filter(x=>x.id==='result_btts'));
-  group('More goal combinations, clean sheets & winning margin',extra.filter(x=>x.method==='score-matrix'),true);
-  const families=[['half','Half-time'],['second_half','Second half'],['htft','Half-time / full-time'],['corners','Corners'],['shots','Shots'],['target','Shots on target'],['yellow','Yellow cards'],['red','Red cards'],['fouls','Fouls'],['offsides','Offsides']];
+  group('BTTS + double chance',extra.filter(x=>x.id.startsWith('ext_dc_')&&x.id.endsWith('_btts_yes')),true,{affirmative:true});
+  group('BTTS + over 2.5',extra.filter(x=>x.id==='ext_btts_yes_over_2.5'),true,{affirmative:true});
+  group('Result + goals',starts(extra,'ext_result_'),true,{affirmative:true,filter:x=>x.id.endsWith('_2.5')});
+  group('Other goal combinations, clean sheets & winning margin',extra.filter(x=>x.method==='score-matrix'),true,{affirmative:true,filter:x=>/clean_sheet|win_to_nil|win_by_2plus|odd_goals/.test(x.id)});
+  const families=[['half','Half-time'],['second_half','Second half'],['htft','Half-time / full-time'],['corners','Corners',9.5],['shots','Shots',23.5],['target','Shots on target',7.5],['yellow','Yellow cards',4.5],['red','Red cards',0.5],['fouls','Fouls',23.5],['offsides','Offsides',2.5]];
   const unavailable=[];
-  if(extra.some(x=>x.stat_kind||x.player_kind))root.append(el('p',{class:'note'},'Statistical research source: ESPN public match summaries (unofficial). Sample counts refer to completed records before the forecast; player outcomes are conditional on reported starters. No implied bookmaker prices.'));
-  for(const [k,label] of families){const ms=extra.filter(x=>x.stat_kind===k);if(ms.length)group(label,ms,true);else unavailable.push(label);}
-  const props=extra.filter(x=>x.player_kind);if(props.length)group('Player goals, assists & shots on target',props,true);else unavailable.push('Player goals, assists & shots on target');
+  for(const [k,label,reference] of families){const ms=extra.filter(x=>x.stat_kind===k);if(ms.length)group(label,ms,true,reference!==undefined?{reference,filter:x=>x.id.includes('_total_')}:{filter:x=>x.id.endsWith('_result')});else unavailable.push(label);}
+  const props=extra.filter(x=>x.player_kind);
+  for(const [k,label] of [['goal','Player to score'],['assist','Player to assist'],['goal_or_assist','Player to score or assist'],['target','Player shots on target'],['target_2','Player 2+ shots on target']]){
+   const ms=props.filter(x=>x.player_kind===k);if(ms.length)group(label,ms,true,{affirmative:true});else unavailable.push(label);
+  }
   if(!base.length)unavailable.unshift('Full-time result, double chance, BTTS, goal totals, correct score, score combinations');
-  if(unavailable.length)root.append(el('div',{class:'card'},el('h3',{},'Markets awaiting verified evidence'),el('p',{class:'note'},'Not forecast where sufficient pre-match history or reported starters could not be verified. No missing value is treated as zero.'),el('div',{class:'coverage-list'},unavailable.map(label=>el('div',{class:'coverage-row'},el('strong',{},label),badge('Unavailable','warn'))))));
- }else{group('Game winner, totals, spreads & team totals',base);root.append(el('div',{class:'card'},el('h3',{},'Period and player markets'),el('p',{class:'note'},'Quarter, period, player scoring, assists and other sport-specific statistics require separately verified historical data. Unavailable.')));}
+  if(unavailable.length)root.append(el('details',{class:'card'},el('summary',{},unavailable.length+' sections awaiting evidence'),el('p',{class:'note'},'Not forecast where sufficient pre-match history or reported starters could not be verified.'),unavailable.map(label=>el('div',{class:'coverage-row'},el('strong',{},label),badge('Unavailable','warn')))));
+ }else{
+  group('Game winner',base.filter(x=>x.id==='result'));
+  group('Game total',starts(base,'total_'),false,{reference:Number.isFinite(m.context?.home_mu)&&Number.isFinite(m.context?.away_mu)?m.context.home_mu+m.context.away_mu:null});
+  group('Spread',starts(base,'spread_'),false,{reference:0});
+  group('Home team total',starts(base,'home_points_'));
+  group('Away team total',starts(base,'away_points_'));
+ }
+ // Every published market remains accessible, including non-favourite groups.
+ root.append(el('details',{class:'card'},el('summary',{},'Complete market library ('+(base.length+extra.length)+')'),[...base,...extra].map(x=>el('div',{class:'market'},el('h3',{},x.label),x.outcomes.map(o=>outcome(x,o))))));
  return root;
 }
 
@@ -229,7 +255,7 @@ function showMatch(m){
  body.append(el('div',{class:'detailsgrid'},metric('Expected home score',c.home_mu,'Model estimate'),metric('Expected away score',c.away_mu,'Model estimate'),metric('Model H2H sample',int(c.h2h_count),int(c.league_matches)+' prior league games')));
  body.append(el('div',{class:'card'},el('h3',{},'Model evidence'),el('p',{class:'note'},'Forecast locked '+clock(m.forecast_at)+' Brussels · '+m.model+' model (v'+(m.model_version||'1.0.0')+') · '+c.home_matches+' home-team and '+c.away_matches+' away-team historical matches. Holdout: '+m.validation.holdout+' markets.'),el('a',{class:'source-link',href:m.source_url,target:'_blank',rel:'noopener noreferrer'},'View fixture source')));
  if(m.current_fixture_verified===false&&!m.settled)body.append(el('div',{class:'banner'},'Frozen forecast; this fixture was not confirmed in the latest provider response. Not eligible for new parlays.'));
- body.append(section('All supported market outcomes'),el('p',{class:'footnote'},'Probabilities within each market sum to approximately 100%. Different markets overlap; they must not be added together.'));
+ body.append(section('One favourite per market section'),el('p',{class:'footnote'},'Top model probability at a representative line; expand any section for details. Favourites are not guaranteed outcomes or necessarily good value.'));
  body.append(marketExplorer(m));
  if(m.builder)body.append(builderDetail(m));
  const availability=m.availability_observations||[];
@@ -239,7 +265,7 @@ function showMatch(m){
 }
 function builderDetail(m){
  const b=m.builder,v=liveFor(m),items=b.combinations.map(c=>v.state==='final'&&Number.isInteger(v.home)&&Number.isInteger(v.away)?{...c,actual:c.components.every(x=>MatchLive.actual({id:x.market_id,line:x.line},v.home,v.away)===x.outcome_id)}:c).sort((a,b)=>b.p-a.p);
- return el('div',{class:'card',style:'margin-top:13px'},el('h3',{},'Same-match bet-builder forecasts'),
+ return el('details',{class:'card',style:'margin-top:13px'},el('summary',{},'Bet-builder favourite: '+(items[0]?items[0].components.map(x=>x.label).join(' + ')+' · '+fmt(items[0].p):'Unavailable')+' · View '+items.length+' combinations'),
  el('p',{class:'note'},'Locked '+clock(b.forecast_at)+' Brussels · model '+b.model_version+' · joint score probabilities. Fair decimal is 1 ÷ probability; it is not a quoted betting price.'),
  el('div',{class:'coverage-list'},items.map(c=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},c.components.map(x=>x.label).join(' + ')),el('span',{class:'label'},c.qualification?int(c.qualification.n)+' relevant observations · '+fmt(c.qualification.observed)+' observed · '+(c.qualification.source||'holdout'):int(c.validation?.n)+' rolling holdout matches · not qualified')),el('div',{},el('strong',{},fmt(c.p)),el('span',{class:'label'},c.fair_decimal?'Fair '+c.fair_decimal:'Unavailable'),c.actual===true?badge('Won'):c.actual===false?badge('Lost','lost'):null)))));
 }
@@ -254,7 +280,8 @@ function combinations(){
  const group=el('select',{'aria-label':'Combination market'},[['all','All combinations'],['win','BTTS + win'],['dc','BTTS + double chance'],['over','BTTS + over 2.5']].map(([k,v])=>el('option',{value:k},v)));
  const q=el('input',{type:'search',placeholder:'Search teams or leagues','aria-label':'Search combination candidates'});
  const mode=el('select',{'aria-label':'Evidence filter'},[['all','All probabilities'],['qualified','Evidence passed'],['unqualified','Insufficient evidence']].map(([k,v])=>el('option',{value:k},v)));
- const results=el('div',{});add(section('All football candidates'),el('div',{class:'searchbar'},group,mode,q),results);
+ const all=el('select',{'aria-label':'Display mode'},el('option',{value:'favorites'},'Favourites only'),el('option',{value:'all'},'All outcomes'));
+ const results=el('div',{});add(section('Football candidates'),el('div',{class:'searchbar'},group,mode,all,q),results);
  function show(){
   const keys=group.value==='all'?Object.values(COMBO_GROUPS).flat():COMBO_GROUPS[group.value];
   const rows=[];let missing=0;
@@ -269,11 +296,12 @@ function combinations(){
    }
   }
   rows.sort((a,b)=>b.c.p-a.c.p||a.m.start.localeCompare(b.m.start));
+  if(all.value==='favorites'){const seen=new Set();for(let i=0;i<rows.length;){const r=rows[i],family=Object.keys(COMBO_GROUPS).find(k=>COMBO_GROUPS[k].includes(r.c.id));const key=MatchLive.key(r.m)+':'+family;if(seen.has(key))rows.splice(i,1);else{seen.add(key);i++;}}}
   results.replaceChildren(el('p',{class:'footnote'},int(rows.length)+' modeled outcomes · '+int(missing)+' requested fixture/outcome pairs unavailable (not estimated)'));
   if(!rows.length)results.append(empty('No matching combination predictions','Adjust the evidence filter or wait for sufficient fixture history.'));
   else results.append(el('div',{class:'card coverage-list'},rows.map(({m,c,qualified})=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},m.home+' vs '+m.away),el('span',{class:'label'},m.league_name+' · '+clock(m.start)),el('span',{class:'label'},c.components.map(x=>x.label).join(' + ')),el('button',{class:'chip',on:{click:()=>showMatch(m)},type:'button'},'Match details')),el('div',{},el('strong',{},fmt(c.p)),el('span',{class:'label'},c.fair_decimal?'Model fair '+c.fair_decimal:'Fair odds unavailable'),c.actual===true?badge('Won'):c.actual===false?badge('Lost','lost'):badge(qualified?'Evidence passed':'Not qualified',qualified?'':'warn'),c.qualification?el('span',{class:'label'},int(c.qualification.n)+' observations · '+(c.qualification.source||'holdout')):null)))));
  }
- for(const x of [group,mode,q])x.addEventListener(x===q?'input':'change',show);show();
+ for(const x of [group,mode,all,q])x.addEventListener(x===q?'input':'change',show);show();
 }
 function builders(){
  add(heading('Bet-builder parlays','Football same-match combinations calculated together, not as independent picks.'),warning()||el('span',{}));

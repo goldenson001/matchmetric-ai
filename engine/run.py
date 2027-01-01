@@ -155,17 +155,20 @@ def standard_candidates(rows,active_keys=None,cold_report=None):
             if cold:gate["source"]=cold["source"]
             # "Not double chance" duplicates result, don't select.
             if m["id"].startswith("dc_") and o["id"]!="yes":continue
-            quote=r.get("quote") or {}
-            q=quote.get("prices",{}).get(o["id"]) if m["id"]=="result" else None
-            try:
-                if not q or not 1<q["decimal"]<=1000 or moment(now_iso())-moment(quote["observed_at"])>dt.timedelta(hours=2) or moment(quote["observed_at"])>moment(now_iso()):q=None
-            except (TypeError,KeyError,ValueError):q=None
-            if q:q={**q,"provider":quote["provider"],"observed_at":quote["observed_at"],"estimated_edge":round(o["p"]*q["decimal"]-1,4)}
+            # Retain exact market/provider identity and fresh observed quotes.
+            quote_options=[]
+            for quote in [*(r.get("quote_observations") or []),r.get("quote")]:
+                if not quote or quote.get("market","result")!=m["id"]:continue
+                q=quote.get("prices",{}).get(o["id"])
+                if q:
+                    quote_options.append({**q,"provider":quote.get("provider"),"observed_at":quote.get("observed_at"),"estimated_edge":round(o["p"]*q["decimal"]-1,4)})
+            valid_quotes=tickets.verified_quotes({"quote_options":quote_options,"start":r["start"]},now_iso())
+            q=max(valid_quotes.values(),key=lambda x:x["decimal"],default=None)
             choices.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],"league":r["league_name"],"start":r["start"],
-                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate,**({"allowed_tiers":cold["allowed_tiers"]} if cold else {})})
+                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"quote_options":list(valid_quotes.values()),"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate,**({"allowed_tiers":cold["allowed_tiers"]} if cold else {})})
     return choices
-def make_parlays(rows,day,parlay_ledger,active_keys=None,cold_report=None):
-    return tickets.compose(history_review.filter_legs(standard_candidates(rows,active_keys,cold_report),rows),day,parlay_ledger,"standard",TIERS,now_iso())
+def make_parlays(rows,day,parlay_ledger,active_keys=None,cold_report=None,minimum=None):
+    return tickets.compose(history_review.filter_legs(standard_candidates(rows,active_keys,cold_report),rows),day,parlay_ledger,"standard",TIERS,now_iso(),minimum=minimum)
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -191,8 +194,9 @@ def main():
     nfl_reports=read_json(PUBLIC/"nfl-injury-research.json",{})
     odds_state=read_gz(STATE/"free-odds.json.gz",{})
     # Routine settlement-only runs do not consume odds credits or LLM usage.
-    if not edition_locked or any(local_day(e)!=day and event_key(e) not in ledger for e in upcoming):
+    if not edition_locked or free_odds.price_refresh_due(odds_state,now_iso()) or any(local_day(e)!=day and event_key(e) not in ledger for e in upcoming):
         odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
+        free_odds.mark_price_refresh(odds_state,now_iso());write_gz(STATE/"free-odds.json.gz",odds_state)
     else:odds_status={**previous.get("free_odds",{}),"run_mode":"settlement_only","requests":0}
     recovered=recover_finals(ledger,raw_history,now_iso())
     if recovered:
@@ -231,7 +235,7 @@ def main():
                 builder.extend_forecast(r,now_iso())
                 builder.refresh_evidence(r,reports.get(e["league"],{}),now_iso())
                 n=match_news(e,news);archive.record_quote(r,e.get("quote"));
-                for q in e.get("market_quotes",[]):archive.record_quote(r,q)
+                for q in e.get("market_quotes",[])+e.get("moneyline_quotes",[]):archive.record_quote(r,q)
                 availability.attach(r,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
                 active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
@@ -247,7 +251,7 @@ def main():
         n=match_news(e,news);row={**e,"key":key,"fixture_key":event_key(e),"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
         if builder_record:row["builder"]=builder_record
         archive.record_quote(row,e.get("quote"))
-        for q in e.get("market_quotes",[]):archive.record_quote(row,q)
+        for q in e.get("market_quotes",[])+e.get("moneyline_quotes",[]):archive.record_quote(row,q)
         availability.attach(row,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
         ledger[key]=row;active_keys.add(key);rows.append({**row,"current_fixture_verified":True})
     for k,r in ledger.items():
@@ -312,11 +316,11 @@ def main():
     try:cold_report=deep_qualification.run()
     except (OSError,ValueError,TypeError,KeyError) as ex:
         print("Cold-history replay unavailable:",type(ex).__name__);cold_report={}
-    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys,cold_report)
-    daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso())
+    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys,cold_report,minimum=2.0)
+    daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),minimum=2.0)
     euro=read_json(PUBLIC/"euro-odds-research.json",{})
     special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
-    daily_btts_win=builder.select_btts_win([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),special_evidence)
+    daily_btts_win=builder.select_btts_win([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),special_evidence,minimum=2.0)
     # Experimental supplemental markets are separately frozen and never used in existing ticket policies.
     market_cache=read_gz(STATE/"expanded-stat-cache.json.gz",{})
     check_time=now_iso()
@@ -343,7 +347,7 @@ def main():
     daily_parlays=edition.fixed_cards(daily_parlays,parlays)
     daily_builders=edition.fixed_cards(daily_builders,parlays)
     daily_btts_win=edition.fixed_cards(daily_btts_win,parlays)
-    if edition_locked and any(t.get("legs") for t in previous.get("btts_win_parlays",[])):daily_btts_win=edition.fixed_cards(previous["btts_win_parlays"],parlays)
+    # Legacy tickets remain archived, not presented as newly price-qualified.
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"edition_generated_at":(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso(),"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"expanded_status":market_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,

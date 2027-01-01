@@ -27,9 +27,10 @@ def match_event(fixture,events):
         except (TypeError,KeyError,ValueError):continue
     return matching[0] if len(matching)==1 else None
 
-def quote_for(fixture,events,now):
+def quotes_for(fixture,events,now):
     clock=moment(now);matched=match_event(fixture,events)
-    if not matched:return None
+    if not matched:return []
+    out=[]
     for book in matched.get("bookmakers",[]):
         for m in book.get("markets",[]):
             if m.get("key")!="h2h":continue
@@ -44,10 +45,20 @@ def quote_for(fixture,events,now):
                 expected={"home","away","draw"} if fixture["sport"] in ("football","american-football") else {"home","away"}
                 # NFL moneylines may void ties, which is not the modeled 3-way market.
                 if set(prices)!=expected:continue
-                return {"provider":book["title"]+" via The Odds API","prices":prices,"observed_at":seen,
-                        "retrieved_at":now,"market":"result","note":"Provider-reported moneyline, not a same-game quote."}
+                out.append({"provider":book["title"]+" via The Odds API","prices":prices,"observed_at":seen,
+                        "retrieved_at":now,"market":"result","note":"Provider-reported moneyline, not a same-game quote."})
             except (TypeError,KeyError,ValueError):continue
-    return None
+    return out
+
+def quote_for(fixture,events,now):
+    return next(iter(quotes_for(fixture,events,now)),None)
+
+def price_refresh_due(state,now):
+    return state.get("priced_refresh_day")!=now[:10] or (state.get("priced_refresh_count",0)<2 and state.get("priced_refresh_at") and moment(now)-moment(state["priced_refresh_at"])>=dt.timedelta(hours=6))
+
+def mark_price_refresh(state,now):
+    count=state.get("priced_refresh_count",0) if state.get("priced_refresh_day")==now[:10] else 0
+    state.update(priced_refresh_day=now[:10],priced_refresh_count=count+1,priced_refresh_at=now)
 
 def request_sport(sport,key):
     url="https://api.the-odds-api.com/v4/sports/"+sport+"/odds?"+urllib.parse.urlencode({"apiKey":key,"regions":"us" if sport.startswith(("basketball_","icehockey_","baseball_","americanfootball_")) else "eu","markets":"h2h","oddsFormat":"decimal"})
@@ -78,7 +89,7 @@ def market_quotes(fixture,event,now):
         for m in book.get("markets",[]):
             try:
                 key=m["key"];mid={"btts":"btts","totals":"total_2.5"}.get(key)
-                if not mid or mid in out:continue
+                if not mid or (mid,book.get("title")) in out:continue
                 seen=m.get("last_update") or book["last_update"]
                 if not dt.timedelta(0)<=moment(now)-moment(seen)<=dt.timedelta(hours=2):continue
                 names={"yes":"yes","no":"no"} if key=="btts" else {"over":"yes","under":"no"}
@@ -88,7 +99,7 @@ def market_quotes(fixture,event,now):
                     k=names.get(normalize(x["name"]));v=x["price"]
                     if k and type(v) in (float,int) and 1<v<=1000:prices[k]={"decimal":v}
                 if set(prices)!={"yes","no"}:continue
-                out[mid]={"provider":book["title"]+" via The Odds API","prices":prices,"observed_at":seen,"retrieved_at":now,"market":mid,
+                out[(mid,book.get("title"))]={"provider":book["title"]+" via The Odds API","prices":prices,"observed_at":seen,"retrieved_at":now,"market":mid,
                           "note":"Actual single-market quote; not a combined bookmaker price."}
             except (TypeError,KeyError,ValueError):continue
     return list(out.values())
@@ -126,8 +137,8 @@ def supplement(fixtures,state,persist,now=None):
             status="partial";continue
         for e in fixtures:
             if trusted_quote(e,now) or SPORTS.get(family(e["league"]))!=sport:continue
-            q=quote_for(e,rows,now if fixed_clock else now_iso())
-            if q:e["quote"]=q;matched+=1
+            quotes=quotes_for(e,rows,now if fixed_clock else now_iso())
+            if quotes:e["quote"]=quotes[0];e["moneyline_quotes"]=quotes;matched+=1
             if e.get("sport")=="football":
                 event=match_event(e,rows)
                 if event and isinstance(event.get("id"),str):event_candidates.append((e,sport,event["id"]))
