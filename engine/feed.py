@@ -15,7 +15,7 @@ LEAGUES=[
  ("football","soccer","eng.fa","FA Cup"),("football","soccer","eng.league_cup","EFL Cup"),
  ("football","soccer","esp.2","Segunda División"),("football","soccer","ita.2","Serie B"),("football","soccer","fra.2","Ligue 2"),
  ("football","soccer","ned.2","Eerste Divisie"),("football","soccer","por.2","Liga Portugal 2"),
- ("football","soccer","sco.2","Scottish Championship"),("football","soccer","aus.1","A-League Men"),
+ ("football","soccer","sco.2","Scottish Championship"),("football","soccer","aus.1","A-League Men"),("football","soccer","aus.w.1","A-League Women"),
  ("football","soccer","ind.1","Indian Super League"),("football","soccer","mex.1","Liga MX"),
  ("football","soccer","arg.1","Argentine Primera División"),("football","soccer","bra.1","Brazil Série A"),
  ("football","soccer","gre.1","Greek Super League"),("football","soccer","sui.1","Swiss Super League"),
@@ -170,7 +170,7 @@ def forecast_window(e,today,now):
     """Evening run can freeze early next-day events that midnight might miss."""
     start=moment(e["start"]).astimezone(TZ);local=now.astimezone(TZ)
     return e["status"]=="scheduled" and start>local and (start.date()==today or
-        (local.hour>=18 and start.date()==today+dt.timedelta(days=1) and start.hour<6))
+        (local.hour>=16 and start.date()==today+dt.timedelta(days=1) and start.hour<8))
 
 def gather(history, today, queried=None, quick=False, history_budget=None):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
@@ -196,12 +196,13 @@ def gather(history, today, queried=None, quick=False, history_budget=None):
                     for match in result:events[event_key(match)]=match
                 except Exception as ex:
                     row["errors"]+=1;row["last_error"]=str(ex)[:180]
-                    if "HTTP 403" in str(ex) or "HTTP 429" in str(ex) or "HTTP 401" in str(ex) or "HTTP 404" in str(ex):blocked.add(league[2])
-    collect([(l,d) for l in LEAGUES for d in (today,yesterday)])
-    if dt.datetime.now(TZ).hour>=18:
+                    if any(f"HTTP {n}" in str(ex) for n in (400,401,403,404,429)):blocked.add(league[2])
+    collect([(l,today) for l in LEAGUES])
+    collect([(l,yesterday) for l in LEAGUES if l[2] not in blocked])
+    if dt.datetime.now(TZ).hour>=16:
         collect([(l,today+dt.timedelta(days=1)) for l in LEAGUES if l[2] not in blocked])
     now=dt.datetime.now(UTC)
-    active={e["league"] for e in events.values() if e["status"]=="scheduled" and dt.datetime.fromisoformat(e["start"])>now and dt.datetime.fromisoformat(e["start"]).astimezone(TZ).date()==today}
+    active={e["league"] for e in events.values() if forecast_window(e,today,now)}
 
     # Prefer independently published full-season league schedule when primary history is cold.
     # Do not publish duplicate provider events for the same league.

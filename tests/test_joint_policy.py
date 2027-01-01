@@ -44,5 +44,5 @@ class JointPolicyTests(unittest.TestCase):
         e={"start":"2026-12-31T23:15:00+00:00","status":"scheduled"}
         self.assertTrue(feed.forecast_window(e,day,dt.datetime(2026,12,31,18,0,tzinfo=feed.TZ)))
         self.assertFalse(feed.forecast_window(e,day,dt.datetime(2026,12,31,12,0,tzinfo=feed.TZ)))
-        e["start"]="2027-01-01T05:00:00+00:00"
+        e["start"]="2027-01-01T07:00:00+00:00"
         self.assertFalse(feed.forecast_window(e,day,dt.datetime(2026,12,31,18,0,tzinfo=feed.TZ)))

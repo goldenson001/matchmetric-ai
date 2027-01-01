@@ -16,16 +16,20 @@ def report(ledger,tickets,dashboard):
     # Report missing score and missing final statistics separately, never
     # classifying unknown as a loss. Apply a generous six-hour grace period.
     overdue=defaultdict(int);final_stat_pending=defaultdict(int);markets=defaultdict(list)
-    quote_scores=defaultdict(list)
+    quote_scores=defaultdict(list);live=defaultdict(lambda:{"matches":0,"samples":0,"settled_matches":0});stat_matches=set();stat_overdue=set()
     for r in ledger.values():
         if r.get("superseded_by") or (r.get("inactive") and not r.get("settled")):continue
+        if r.get("live_observations"):
+            l=live[r["sport"]];l["matches"]+=1;l["samples"]+=len(r["live_observations"]);l["settled_matches"]+=bool(r.get("settled"))
         if not r.get("settled"):
             if moment(r["start"])<now-dt.timedelta(hours=6):overdue[r["sport"]]+=1
             continue
         for m in r.get("markets",[])+r.get("expanded_markets",[]):
             y=m.get("actual"); key=r["sport"]+":"+(("player_"+m["player_kind"]) if m.get("player_kind") else m["id"])
             if y is None:
-                if m.get("stat_kind") or m.get("player_kind"):final_stat_pending[key]+=1
+                if m.get("stat_kind") or m.get("player_kind"):
+                    final_stat_pending[key]+=1;stat_matches.add(r["key"] if "key" in r else r.get("id","unknown"))
+                    if moment(r["start"])<now-dt.timedelta(hours=6):stat_overdue.add(r["key"] if "key" in r else r.get("id","unknown"))
                 continue
             v=brier(m,y)
             if v is None:continue
@@ -62,7 +66,7 @@ def report(ledger,tickets,dashboard):
     return {"schema":1,"checked_at":dashboard["generated_at"],
             "publication_delay_minutes":max(0,round((edition-target).total_seconds()/60)) if edition.date()==date else None,
             "edition_current":dashboard.get("date")==date.isoformat(),
-            "overdue_scores":dict(overdue),"unsettled_stats":dict(final_stat_pending),
+            "overdue_scores":dict(overdue),"unsettled_stats":dict(final_stat_pending),"stat_pending_matches":len(stat_matches),"stat_overdue_matches":len(stat_overdue),"live_research":dict(live),
             "market_metrics":{k:summarize(v) for k,v in sorted(markets.items())},
             "same_time_prices":{k:{"n":len(v),"model_brier":sum(x[0] for x in v)/len(v),"market_brier":sum(x[1] for x in v)/len(v)} for k,v in quote_scores.items()},
             "tickets":dict(ticket_stats)}

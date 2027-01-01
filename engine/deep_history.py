@@ -92,17 +92,25 @@ def supplement(e,history,records,as_of):
     region=e['league'].split('.')[0]
     if e['league'].startswith('of:'):region={'en':'eng','es':'esp','it':'ita','fr':'fra','nl':'ned','pt':'por','be':'bel'}.get(e['league'][3:].split('.')[0],region)
     if e['league'].startswith('ol:'):region='ol:bl'
-    def permitted(l):return l==e['league'] or l.startswith(region+'.') or (region=='ol:bl' and l.startswith(region))
+    def womens(l):return '.w.' in l or l.endswith('.w') or 'women' in l
+    def permitted(l):return (l==e['league'] or l.startswith(region+'.') or (region=='ol:bl' and l.startswith(region))) and womens(l)==womens(e['league'])
+    exact_only=womens(e['league']) or e['league']=='espn:all'
     h,a=club(e['home']),club(e['away']);groups={}
     def add(r):
         k=(r['match_date'],club(r['home']),club(r['away']))
         if not ({h,a}&set(k[1:])):return
         groups.setdefault(k,[]).append(r)
     for r in records:
-        if r.get('sport','football')=='football' and r['match_date']<date and permitted(r['league']):add(r)
+        if not exact_only and r.get('sport','football')=='football' and r['match_date']<date and permitted(r['league']):add(r)
     for x in history:
-        if x.get('sport')=='football' and valid(x) and permitted(x['league']) and moment(x['start'])<=cutoff:
-            add({**x,'match_date':moment(x['start']).astimezone(TZ).date().isoformat()})
+        if x.get('sport')!='football' or not valid(x) or moment(x['start'])>cutoff:continue
+        same_ids={str(e['home_id']),str(e['away_id'])}.intersection((str(x['home_id']),str(x['away_id'])))
+        if not permitted(x['league']) and not (e['league']=='espn:all' and same_ids and str(x.get('source','')).startswith('ESPN')):continue
+        if exact_only or (str(e.get('source','')).startswith('ESPN') and str(x.get('source','')).startswith('ESPN')):
+            if not same_ids:continue
+            # Names are display labels; reject an apparent same-name team with another ID.
+            if any(club(x[s])==club(e[t]) and str(x[s+'_id'])!=str(e[t+'_id']) for s in ('home','away') for t in ('home','away')):continue
+        add({**x,'match_date':moment(x['start']).astimezone(TZ).date().isoformat()})
     rows=[v[-1] for v in groups.values() if len({(x['home_score'],x['away_score']) for x in v})==1]
     rows.sort(key=lambda r:r['match_date'])
     def form(t):

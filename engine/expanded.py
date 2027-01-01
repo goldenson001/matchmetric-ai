@@ -81,7 +81,7 @@ def parse_summary(e,data,now):
         if str(comp["id"])!=str(e["id"]) or moment(comp["date"])!=moment(e["start"]):return None
         typ=comp["status"]["type"];detail=" ".join(str(typ.get(k,"")) for k in ("name","description","detail","shortDetail")).lower()
         if typ.get("state")!="post" or typ.get("completed") is not True or any(x in detail for x in ("extra time","aet","penalt","shootout","abandon","forfeit","cancel","suspend")):return None
-        if moment(now)-moment(e["start"])<dt.timedelta(hours=6):return None
+        if moment(now)<=moment(e["start"]):return None
         parts={p["homeAway"]:p for p in comp["competitors"]}
         ids={s:str(parts[s]["team"]["id"]) for s in ("home","away")}
         if any(ids[s]!=str(e[s+"_id"]) for s in ids):return None
@@ -195,10 +195,31 @@ def player_predictions(e,rows,now,lineup):
                 out.append({**model.binary("player_"+pid+"_"+kind,player["name"]+" · "+label,"Yes","No",p),"player_id":pid,"player_kind":kind,"player_team":str(e[side+"_id"]),"evidence":{"starts":len(samples)}})
     return out
 
+def settlement_targets(ledger,now,days=30):
+    """Retry exact archived finals even when absent from today's scoreboard."""
+    out=[]
+    for r in ledger.values():
+        settled=r.get("settled")
+        if not settled or r.get("superseded_by") or not eligible(r):continue
+        age=moment(now)-moment(r["start"])
+        if not dt.timedelta(0)<age<=dt.timedelta(days=days):continue
+        if not any((m.get("stat_kind") or m.get("player_kind")) and m.get("actual") is None for m in r.get("expanded_markets",[])):continue
+        # The certified result must match exact provider fixture and kickoff.
+        if settled.get("result_key") not in (None,id_of(r)) or settled.get("result_start") not in (None,r["start"]):continue
+        out.append({**r,"status":"final","home_score":settled["home"],"away_score":settled["away"]})
+    return sorted(out,key=lambda r:r["start"],reverse=True)
+
+def same_final(detail,e):
+    return bool(detail and all(str(detail.get(k))==str(e.get(k)) for k in ("id","league","start","home_id","away_id","home_score","away_score")))
+
+def missing_fields(e,detail):
+    return sum(actual(m,{"settled":{"home":e["home_score"],"away":e["away_score"]}},detail) is None
+               for m in e.get("expanded_markets",[]) if m.get("stat_kind") or m.get("player_kind"))
+
 def collect(fixtures,history,cache,now,limit=72,reader=feed.request):
     """Round-robin coverage of recent team records; bounded, cache successful
     summaries and retry incomplete/failed summaries only after a day."""
-    jobs={};queues={};ready={}
+    jobs={};queues={};settlement_jobs=set()
     # Fill minimum sample for an individual fixture before moving on. Use
     # already cached records from both teams and avoid re-requesting a shared game.
     future=sorted((e for e in fixtures if eligible(e) and moment(e["start"])>moment(now)),key=lambda e:e["start"])
@@ -209,13 +230,23 @@ def collect(fixtures,history,cache,now,limit=72,reader=feed.request):
                 games={id_of(r):r for r in history if eligible(r) and r["league"]==e["league"] and tid in (str(r["home_id"]),str(r["away_id"])) and dt.timedelta(hours=6)<=moment(now)-moment(r["start"])<=dt.timedelta(days=240)}
                 queues[key]=sorted(games.values(),key=lambda r:r["start"],reverse=True)[:12]
     for e in fixtures:
-        if eligible(e) and model.valid(e) and moment(now)-moment(e["start"])>=dt.timedelta(hours=6):jobs[id_of(e)]=e
+        if eligible(e) and model.valid(e) and moment(now)>moment(e["start"]):
+            k=id_of(e);jobs[k]=e
+            if e.get("expanded_markets"):
+                settlement_jobs.add(k)
     def has_stats(k,e):
         prev=cache.get(k,{})
-        return prev.get("start")==e["start"] and bool((prev.get("data") or {}).get("stats"))
+        detail=prev.get("data")
+        if k in settlement_jobs:
+            return same_final(detail,e) and missing_fields(e,detail)==0
+        return same_final(detail,e) and bool(detail.get("stats"))
     def can_fetch(k,e):
         prev=cache.get(k,{})
-        return prev.get("start")!=e["start"] or not prev.get("checked_at") or moment(now)-moment(prev["checked_at"])>=dt.timedelta(days=1)
+        if prev.get("start")!=e["start"] or not prev.get("checked_at"):return True
+        if k in settlement_jobs:
+            if prev.get("data") and not same_final(prev["data"],e):return True
+            return moment(now)-moment(prev["checked_at"])>=dt.timedelta(hours=1 if moment(now)-moment(e["start"])<dt.timedelta(days=2) else 24)
+        return moment(now)-moment(prev["checked_at"])>=dt.timedelta(days=1)
     def fill(key,target):
         games=queues.get(key,[])
         count=sum(has_stats(id_of(r),r) or id_of(r) in jobs for r in games)
@@ -251,10 +282,22 @@ def collect(fixtures,history,cache,now,limit=72,reader=feed.request):
             group=todo[i:min(i+4,limit)]
             results=list(pool.map(fetch,group));requests+=len(group)
             for k,e,d,blocked in results:
-                if d is None and cache.get(k,{}).get("start")==e["start"] and cache[k].get("data"):cache[k]["checked_at"]=now
-                else:cache[k]={"start":e["start"],"checked_at":now,"data":d}
+                old=cache.get(k,{}).get("data")
+                if d is None and same_final(old,e):cache[k]["checked_at"]=now
+                else:
+                    # Do not erase a verified stat merely because a later partial
+                    # response omitted it. If the score/identity changed, do not merge.
+                    if d is not None and same_final(old,e):
+                        d["stats"]={**old.get("stats",{}),**d.get("stats",{})}
+                        players=dict(old.get("players",{}))
+                        for pid,new in d.get("players",{}).items():
+                            prior=players.get(pid,{})
+                            players[pid]={**new,"stats":{**(prior.get("stats",{}) if prior.get("team")==new["team"] else {}),**new["stats"]}}
+                        d["players"]=players
+                        if "target" in d["stats"] and "shots" in d["stats"] and any(t>s for t,s in zip(d["stats"]["target"],d["stats"]["shots"])):d["stats"].pop("target")
+                    cache[k]={"start":e["start"],"checked_at":now,"data":d}
             if any(x[3] for x in results):break
-    return {"requests":requests,"cached":sum(bool(v.get("data")) for v in cache.values()),"stat_records":sum(bool((v.get("data") or {}).get("stats")) for v in cache.values())}
+    return {"requests":requests,"settlement_targets":len(settlement_jobs),"settlement_pending":sum(not has_stats(k,jobs[k]) for k in settlement_jobs),"cached":sum(bool(v.get("data")) for v in cache.values()),"stat_records":sum(bool((v.get("data") or {}).get("stats")) for v in cache.values())}
 
 def actual(m,row,details):
     if m["id"] in SCORE and row.get("settled"):return "yes" if SCORE[m["id"]][1](row["settled"]["home"],row["settled"]["away"]) else "no"

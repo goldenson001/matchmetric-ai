@@ -3,7 +3,7 @@
 'use strict';
 const categories={football:'soccer',basketball:'basketball',hockey:'hockey',baseball:'baseball','american-football':'football'};
 const alias={'nba:league':'nba','nhl:league':'nhl','of:en.1':'eng.1','of:en.2':'eng.2','of:es.1':'esp.1','of:it.1':'ita.1','of:fr.1':'fra.1','of:nl.1':'ned.1','of:pt.1':'por.1'};
-const allowed=new Set(['all','eng.3','eng.4','eng.5','eng.fa','eng.league_cup','esp.2','ita.2','fra.2','ned.2','por.2','sco.2','aus.1','ind.1','mex.1','arg.1','bra.1','gre.1','sui.1','aut.1','den.1','nor.1','swe.1','jpn.1','kor.1','uefa.europa.conf','eng.1','eng.2','esp.1','ita.1','fra.1','ned.1','bel.1','por.1','sco.1','usa.1','tur.1','ksa.1','uefa.champions','uefa.europa','nba','wnba','mens-college-basketball','womens-college-basketball','nhl','mlb','nfl','college-football']);
+const allowed=new Set(['all','eng.3','eng.4','eng.5','eng.fa','eng.league_cup','esp.2','ita.2','fra.2','ned.2','por.2','sco.2','aus.1','aus.w.1','ind.1','mex.1','arg.1','bra.1','gre.1','sui.1','aut.1','den.1','nor.1','swe.1','jpn.1','kor.1','uefa.europa.conf','eng.1','eng.2','esp.1','ita.1','fra.1','ned.1','bel.1','por.1','sco.1','usa.1','tur.1','ksa.1','uefa.champions','uefa.europa','nba','wnba','mens-college-basketball','womens-college-basketball','nhl','mlb','nfl','college-football']);
 const normalize=x=>String(x||'').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const key=r=>r.key||r.league+':'+r.id;
 const count=x=>typeof x==='number'&&Number.isInteger(x)&&x>=0?x:typeof x==='string'&&/^\d+$/.test(x)?Number(x):null;

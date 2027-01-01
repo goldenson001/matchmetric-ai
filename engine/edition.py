@@ -25,6 +25,15 @@ def observe(ledger, observations, now):
         if old.get("state")=="live" and e["status"]=="scheduled":continue
         r["live_status"]={"state":e["status"],"home":e.get("home_score"),"away":e.get("away_score"),
                           "detail":e.get("status_detail"),"observed_at":now,"source":e.get("source")}
+        # Retain exact observed in-play snapshots for future independent research.
+        # These are observed polling times, not event/action timestamps. No model
+        # estimates or historical observations are reconstructed.
+        h,a=e.get("home_score"),e.get("away_score")
+        if e["status"]=="live" and moment(now)>=moment(r["start"]) and type(h) is int and type(a) is int and min(h,a)>=0:
+            samples=r.setdefault("live_observations",[])
+            sample={"home":h,"away":a,"detail":e.get("status_detail"),"observed_at":now,"source":e.get("source")}
+            if len(samples)<48 and (not samples or moment(now)>moment(samples[-1]["observed_at"])):
+                samples.append(sample)
 
 def fixed_rows(previous, current, ledger):
     """Preserve exact order/membership; only refresh corresponding observations."""

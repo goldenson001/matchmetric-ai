@@ -191,7 +191,7 @@ def main():
     history=read_gz(STATE/"history.json.gz",[])
     ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
-    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried,quick=bool(history),history_budget=(100 if any(m.get("sport")=="football" and moment(m["start"])>moment(now_iso()) for m in previous.get("unavailable",[])) else 0) if edition_locked and dt.datetime.now(TZ).hour!=12 else 150)
+    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried,quick=bool(history),history_budget=(100 if any(m.get("sport")=="football" and moment(m["start"])>moment(now_iso()) for m in previous.get("unavailable",[])) else 50 if dt.datetime.now(TZ).hour in (16,20,23) else 0) if edition_locked and dt.datetime.now(TZ).hour!=12 else 150)
     lineups,lineup_status=availability.collect(upcoming)
     nfl_reports=read_json(PUBLIC/"nfl-injury-research.json",{})
     odds_state=read_gz(STATE/"free-odds.json.gz",{})
@@ -332,8 +332,8 @@ def main():
     market_cache=read_gz(STATE/"expanded-stat-cache.json.gz",{})
     check_time=now_iso()
     future=[e for e in upcoming if moment(e["start"])>moment(check_time)]
-    recent_finals=[e for e in raw_history if event_key(e) in ledger and ledger[event_key(e)].get("expanded_markets") and dt.timedelta(hours=6)<=moment(check_time)-moment(e["start"])<=dt.timedelta(days=7)]
-    market_status=expanded.collect(future+recent_finals,raw_history+extra_history,market_cache,check_time,limit=180 if len(market_cache)<200 else 72)
+    recent_finals=expanded.settlement_targets(ledger,check_time)
+    market_status=expanded.collect(recent_finals+future,raw_history+extra_history,market_cache,check_time,limit=180 if len(market_cache)<200 else 72)
     write_gz(STATE/"expanded-stat-cache.json.gz",market_cache)
     # Only newly verified upcoming fixtures receive new forecasts; final rows receive actuals only.
     row_by_key={r["key"]:r for r in rows}

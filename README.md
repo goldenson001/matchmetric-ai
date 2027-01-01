@@ -111,3 +111,11 @@ The Performance view separates historical challenger results, prospective
 frozen challenger evaluation, strict same-time price comparisons, corner-mega
 policy reconstruction and missing settlement/edition health. See
 [phase 2 research and limitations](docs/development-phase-2.md).
+
+### Phase 3 launch hardening
+
+See [public-launch hardening](docs/development-phase-3.md) for verified
+settlement, competition identity, scheduling, in-play research, Telegram
+diagnostics and public-use limitations. The conventional Telegram token
+secret may fall back to the existing DEMETRICSBOT secret; a channel destination
+and opt-in are still required.
