@@ -5,8 +5,9 @@ MAX_PER_TIER=3
 # Whole-ticket model product bands. Two distinct events, with minimum
 # individual probabilities; evidence checks remain a separate mandatory gate.
 POLICY_VERSION="joint-v1"
+STANDARD_POLICY_VERSION="joint-v2"
 POLICIES={
-    "standard":[("conservative","Conservative",.70,1.001,2,.75),("balanced","Balanced",.55,.70,2,.65),("higher","Higher risk",.40,.55,2,.55)],
+    "standard":[("conservative","Conservative",.65,1.001,2,.75),("balanced","Balanced",.55,.65,2,.65),("higher","Higher risk",.40,.55,2,.55)],
     "builder":[("conservative","Higher confidence builder",.40,1.001,2,.50),("balanced","Balanced builder",.25,.40,2,.40),("higher","Higher-risk builder",.12,.25,2,.30)],
     "btts_win":[("special","BTTS + win · experimental",.12,1.001,2,.30)],
 }
@@ -62,9 +63,9 @@ def compose(options,day,ledger,kind,tiers,now):
             quote=[x.get("quote") for x in picked]
             price=round(prod(q["decimal"] for q in quote),3) if all(quote) and len({q["provider"] for q in quote})==1 else None
             card={"kind":kind,"tier":tier,"slot":slot,"label":label+(" · "+str(slot) if slot>1 else ""),"date":day,"generated_at":now,"legs":picked,"status":"pending","target_min":low,"target_max":min(1,high),"joint_estimate":probability,"fair_decimal":round(1/probability,3),"quoted_combined_decimal":price,"dependence_lower_bound":max(0,sum(x["p"] for x in picked)-len(picked)+1),"dependence_upper_bound":min(x["p"] for x in picked)}
-            if floor:card.update({"policy_version":POLICY_VERSION,"threshold_basis":"joint","min_leg_probability":floor[0]})
+            if floor:card.update({"policy_version":STANDARD_POLICY_VERSION if kind=="standard" else POLICY_VERSION,"threshold_basis":"joint","min_leg_probability":floor[0]})
             ledger[key]=card;cards.append(card)
-        if len(cards)==before:cards.append({"kind":kind,"tier":tier,"label":label,"legs":[],"date":day,"status":"unavailable","target_min":low,"target_max":min(1,high),"reason":"Insufficient distinct fixtures with qualified evidence. No ticket forced.",**({"policy_version":POLICY_VERSION,"threshold_basis":"joint","min_leg_probability":floor[0]} if floor else {})})
+        if len(cards)==before:cards.append({"kind":kind,"tier":tier,"label":label,"legs":[],"date":day,"status":"unavailable","target_min":low,"target_max":min(1,high),"reason":f"{len({x['event_key'] for x in ranked})} evidence-qualified fixtures meet the leg floor; no unused pair meets this joint band. No ticket forced.",**({"policy_version":STANDARD_POLICY_VERSION if kind=="standard" else POLICY_VERSION,"threshold_basis":"joint","min_leg_probability":floor[0]} if floor else {})})
     return cards
 def portfolio(tickets):
     """Count eligible days and any-win days, not a fictional independent portfolio probability."""

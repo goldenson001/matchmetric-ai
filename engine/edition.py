@@ -53,3 +53,23 @@ def fixed_cards(previous, ledger):
     index={(t.get("date"),t.get("kind","standard"),t.get("tier"),t.get("slot",1)):t for t in ledger.values()}
     return [{**c,**({"status":index[k]["status"]} if c.get("legs") and k in index else {})} for c in previous
             for k in [(c.get("date"),c.get("kind","standard"),c.get("tier"),c.get("slot",1))]]
+
+def explorer(day, forecasts, missing, observations, previous, now):
+    """Retain all observed fixtures for the local day; no retrospective forecast."""
+    from .feed import TZ
+    def in_day(e):return moment(e["start"]).astimezone(TZ).date().isoformat()==day
+    def equivalent(a,b):
+        return ((a["league"]==b["league"] or (a["sport"]==b["sport"]=="football" and "espn:all" in (a["league"],b["league"]) and all(x.get("source","").startswith("ESPN") for x in (a,b)))) and str(a["id"])==str(b["id"]) and str(a["home_id"])==str(b["home_id"]) and str(a["away_id"])==str(b["away_id"])) or same_fixture(a,b)
+    out=[]
+    initial=previous.get("unavailable",[]) if previous.get("date")==day else []
+    for e in [*initial,*missing,*observations]:
+        if not in_day(e) or any(equivalent(e,r) for r in forecasts):continue
+        reason=e.get("reason") or ("No pre-match forecast recorded." if e["status"] in ("live","final","inactive") or moment(e["start"])<=moment(now) else "Fixture listed; model evidence not yet sufficient.")
+        index=next((i for i,r in enumerate(out) if equivalent(e,r)),None)
+        row={**e,"reason":reason,"observed_at":now}
+        if index is None:out.append(row)
+        else:
+            old=out[index]
+            if old["status"]=="final" and e["status"]!="final" or old["status"]=="live" and e["status"]=="scheduled":continue
+            out[index]={**old,**row}
+    return sorted(out,key=lambda r:r["start"])

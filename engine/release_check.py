@@ -52,9 +52,11 @@ def errors(ledger,tickets,dashboard,previous=None):
     rows=dashboard.get('matches',[]);require(len({r['key'] for r in rows})==len(rows),'duplicated dashboard matches')
     for r in rows:require(r['key'] in ledger and probabilities(r)==probabilities(ledger[r['key']]),r['key']+': dashboard not frozen ledger')
     if previous and previous.get('date')==dashboard.get('date') and previous.get('status')!='initializing' and previous.get('matches'):
-        require([r['key'] for r in rows]==[r['key'] for r in previous['matches']],'same-day edition changed membership')
+        require([r['key'] for r in rows[:len(previous['matches'])]]==[r['key'] for r in previous['matches']],'same-day edition removed or reordered frozen forecasts')
         before={r['key']:probabilities(r) for r in previous['matches']}
-        for r in rows:require(r['key'] in before and probabilities(r)==before[r['key']],r['key']+': original forecast changed')
+        for r in rows:
+            if r['key'] in before:require(probabilities(r)==before[r['key']],r['key']+': original forecast changed')
+            else:require(moment(r['forecast_at'])<moment(r['start']),r['key']+': late addition after kickoff')
     return failures
 
 def main():

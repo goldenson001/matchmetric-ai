@@ -3,7 +3,7 @@
 'use strict';
 const categories={football:'soccer',basketball:'basketball',hockey:'hockey',baseball:'baseball','american-football':'football'};
 const alias={'nba:league':'nba','nhl:league':'nhl','of:en.1':'eng.1','of:en.2':'eng.2','of:es.1':'esp.1','of:it.1':'ita.1','of:fr.1':'fra.1','of:nl.1':'ned.1','of:pt.1':'por.1'};
-const allowed=new Set(['eng.1','eng.2','esp.1','ita.1','fra.1','ned.1','bel.1','por.1','sco.1','usa.1','tur.1','ksa.1','uefa.champions','uefa.europa','nba','wnba','mens-college-basketball','womens-college-basketball','nhl','mlb','nfl','college-football']);
+const allowed=new Set(['all','eng.3','eng.4','eng.5','eng.fa','eng.league_cup','esp.2','ita.2','fra.2','ned.2','por.2','sco.2','aus.1','ind.1','mex.1','arg.1','bra.1','gre.1','sui.1','aut.1','den.1','nor.1','swe.1','jpn.1','kor.1','uefa.europa.conf','eng.1','eng.2','esp.1','ita.1','fra.1','ned.1','bel.1','por.1','sco.1','usa.1','tur.1','ksa.1','uefa.champions','uefa.europa','nba','wnba','mens-college-basketball','womens-college-basketball','nhl','mlb','nfl','college-football']);
 const normalize=x=>String(x||'').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 const key=r=>r.key||r.league+':'+r.id;
 const count=x=>typeof x==='number'&&Number.isInteger(x)&&x>=0?x:typeof x==='string'&&/^\d+$/.test(x)?Number(x):null;
@@ -41,11 +41,11 @@ function groups(rows,now){
  for(const r of rows){
   const start=Date.parse(r.start),age=now-start;
   if(r.settled||r.inactive||!Number.isFinite(start)||age<-900000||age>86400000)continue;
-  const code=alias[r.league]||r.league,cat=categories[r.sport];
+  const code=r.league==='espn:all'?'all':alias[r.league]||r.league,cat=categories[r.sport];
   if(allowed.has(code)&&cat){
    // ESPN's date index can differ from Brussels day for overnight US games.
    for(const d of new Set([utcDay(start),utcDay(start-6*3600000)])){
-    const url='https://site.api.espn.com/apis/site/v2/sports/'+cat+'/'+code+'/scoreboard?dates='+d+'&limit=100'+(code.includes('college')?'&groups=50':'');
+    const url='https://site.api.espn.com/apis/site/v2/sports/'+cat+'/'+code+'/scoreboard?dates='+d+'&limit=500'+(code.includes('college')?'&groups=50':'');
     if(!g.has(url))g.set(url,{type:'espn',rows:[]});g.get(url).rows.push(r);
    }
   }else if(/^ol:bl[123]$/.test(code)){
@@ -75,8 +75,9 @@ function merge(old,next){
 }
 function display(row,live){
  if(row.settled)return {state:'final',home:row.settled.home,away:row.settled.away,source:'Recorded result',observed_at:row.settled.settled_at,certified:true};
- if(row.inactive)return {state:'inactive',detail:row.inactive.reason};
- return merge(row.live_status,live)||{state:'scheduled'};
+ if(row.status==='final'&&Number.isInteger(row.home_score)&&Number.isInteger(row.away_score))return {state:'final',home:row.home_score,away:row.away_score,source:row.source,certified:true};
+ if(row.status==='inactive'||row.inactive)return {state:'inactive',detail:row.inactive?.reason||row.status_detail};
+ return merge(row.live_status,live)||(row.status==='live'?{state:'live',home:row.home_score,away:row.away_score,source:row.source,observed_at:row.observed_at}:{state:'scheduled'});
 }
 const API={key,groups,matchEspn,matchLiga,merge,display,actual,count};
 if(typeof module!=='undefined'&&module.exports)module.exports=API;else root.MatchLive=API;

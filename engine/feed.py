@@ -11,6 +11,18 @@ TZ=ZoneInfo("Europe/Brussels")
 BASE="https://site.api.espn.com/apis/site/v2/sports"
 LEAGUES=[
  ("football","soccer","eng.1","Premier League"),("football","soccer","eng.2","Championship"),
+ ("football","soccer","eng.3","League One"),("football","soccer","eng.4","League Two"),("football","soccer","eng.5","National League"),
+ ("football","soccer","eng.fa","FA Cup"),("football","soccer","eng.league_cup","EFL Cup"),
+ ("football","soccer","esp.2","Segunda División"),("football","soccer","ita.2","Serie B"),("football","soccer","fra.2","Ligue 2"),
+ ("football","soccer","ned.2","Eerste Divisie"),("football","soccer","por.2","Liga Portugal 2"),
+ ("football","soccer","sco.2","Scottish Championship"),("football","soccer","aus.1","A-League Men"),
+ ("football","soccer","ind.1","Indian Super League"),("football","soccer","mex.1","Liga MX"),
+ ("football","soccer","arg.1","Argentine Primera División"),("football","soccer","bra.1","Brazil Série A"),
+ ("football","soccer","gre.1","Greek Super League"),("football","soccer","sui.1","Swiss Super League"),
+ ("football","soccer","aut.1","Austrian Bundesliga"),("football","soccer","den.1","Danish Superliga"),
+ ("football","soccer","nor.1","Eliteserien"),("football","soccer","swe.1","Allsvenskan"),
+ ("football","soccer","jpn.1","J1 League"),("football","soccer","kor.1","K League 1"),
+ ("football","soccer","uefa.europa.conf","UEFA Conference League"),
  ("football","soccer","esp.1","La Liga"),
  ("football","soccer","ita.1","Serie A"),("football","soccer","fra.1","Ligue 1"),
  ("football","soccer","ned.1","Eredivisie"),("football","soccer","bel.1","Belgian Pro League"),
@@ -121,8 +133,12 @@ def safe_url(url,hosts):
 def scoreboard(league,start,end):
     sport,category,code,label=league
     dates=start.strftime("%Y%m%d") if start==end else start.strftime("%Y%m%d")+"-"+end.strftime("%Y%m%d")
-    url=f"{BASE}/{category}/{code}/scoreboard?"+urllib.parse.urlencode({"dates":dates,"limit":100,"groups":50} if "college" in code else {"dates":dates})
-    result=request(url)
+    url=f"{BASE}/{category}/{code}/scoreboard?"+urllib.parse.urlencode({"dates":dates,"limit":500,"groups":50} if "college" in code else {"dates":dates,"limit":500})
+    try:result=request(url)
+    except RuntimeError as ex:
+        if "HTTP 400" not in str(ex):raise
+        url=f"{BASE}/{category}/{code}/scoreboard?"+urllib.parse.urlencode({"dates":dates,"limit":100,"groups":50} if "college" in code else {"dates":dates})
+        result=request(url)
     if not isinstance(result.get("events"),list):raise RuntimeError("scoreboard did not return events list")
     events=[e for x in result["events"] if (e:=parse_event(x,league)) is not None]
     return events,url,len(result["events"])
@@ -178,12 +194,12 @@ def gather(history, today, queried=None, quick=False, history_budget=None):
                     result,url,count=f.result()
                     row["ok"]+=1;row["events"]+=len(result)
                     if d==today:row["today_ok"]=True
-                    if count>=100 and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
-                    if d<yesterday:queried[league[2]+":"+d.isoformat()]="capped" if count>=100 and "college" in league[2] else "complete"
+                    if (count==100 or count>=500) and "college" in league[2]:row["last_error"]="Provider response capped; coverage incomplete"
+                    if d<yesterday:queried[league[2]+":"+d.isoformat()]="capped" if (count==100 or count>=500) and "college" in league[2] else "complete"
                     for match in result:events[event_key(match)]=match
                 except Exception as ex:
                     row["errors"]+=1;row["last_error"]=str(ex)[:180]
-                    if "HTTP 403" in str(ex) or "HTTP 429" in str(ex) or "HTTP 401" in str(ex):blocked.add(league[2])
+                    if "HTTP 403" in str(ex) or "HTTP 429" in str(ex) or "HTTP 401" in str(ex) or "HTTP 404" in str(ex):blocked.add(league[2])
     collect([(l,d) for l in LEAGUES for d in (today,yesterday)])
     if dt.datetime.now(TZ).hour>=18:
         collect([(l,today+dt.timedelta(days=1)) for l in LEAGUES if l[2] not in blocked])
@@ -220,19 +236,50 @@ def gather(history, today, queried=None, quick=False, history_budget=None):
     jobs=[]
     active_leagues=[l for l in LEAGUES if l[2] in active and l[2] not in blocked]
     rest=[l for l in LEAGUES if l[2] not in active and l[2] not in blocked]
+    existing=list({**saved,**{k:v for k,v in events.items() if valid(v)}}.values())
+    cold=[]
+    for l in active_leagues:
+        if l[0]!="football":continue
+        fixture_teams={e[side+"_id"] for e in events.values() if e["league"]==l[2] and forecast_window(e,today,now) for side in ("home","away")}
+        counts={t:sum(x["league"]==l[2] and t in (x["home_id"],x["away_id"]) for x in existing) for t in fixture_teams}
+        if counts and min(counts.values())<7:cold.append(l)
+    cold.sort(key=lambda l:-sum(e["league"]==l[2] and forecast_window(e,today,now) for e in events.values()))
+    # Try a bounded range for cold football feeds. Some providers ignore the
+    # range; never claim it provides complete daily coverage. Keep the date
+    # cache separate from single-day requests, and accept only verified finals.
+    if budget:
+        for l in cold[:8]:
+            token=l[2]+":range:"+today.isoformat()
+            if queried.get(token):continue
+            queried[token]="attempted"
+            try:
+                lo=today-dt.timedelta(days=42);hi=yesterday
+                result,_,count=scoreboard(l,lo,hi)
+                finals=[e for e in result if valid(e) and lo<=moment(e["start"]).astimezone(TZ).date()<=hi]
+                stats[l[2]]["range_finals"]=len(finals)
+                for e in finals:events[event_key(e)]=e
+            except Exception as ex:
+                stats[l[2]]["range_error"]=str(ex)[:120]
+                if any(c in str(ex) for c in ("HTTP 401","HTTP 403","HTTP 429")):blocked.add(l[2])
+    for age in range(2,43):
+        for l in cold:
+            d=today-dt.timedelta(days=age)
+            if queried.get(l[2]+":"+d.isoformat()):continue
+            if len(jobs)<budget*2//3:jobs.append((l,d))
+        if len(jobs)>=budget*2//3:break
     for age in range(2,57):
         for l in active_leagues:
             depth=56 if l[0] in ("football","american-football") else 28
             if age>depth:continue
             d=today-dt.timedelta(days=age)
             if age>4 and queried.get(l[2]+":"+d.isoformat()):continue
-            if len(jobs)<budget:jobs.append((l,d))
+            if len(jobs)<budget and (l,d) not in jobs:jobs.append((l,d))
         if len(jobs)>=budget:break
     for age in range(2,8):
         for l in rest:
             d=today-dt.timedelta(days=age)
             if age>4 and queried.get(l[2]+":"+d.isoformat()):continue
-            if len(jobs)<budget:jobs.append((l,d))
+            if len(jobs)<budget and (l,d) not in jobs:jobs.append((l,d))
     # Small batches allow provider errors to stop subsequent calls.
     for i in range(0,len(jobs),20):
         collect([(l,d) for l,d in jobs[i:i+20] if l[2] not in blocked])
@@ -269,7 +316,32 @@ def gather(history, today, queried=None, quick=False, history_budget=None):
             try:news[l[2]]=f.result()
             except Exception:news[l[2]]=[]
     queried={k:v for k,v in queried.items() if k[-10:]>=cutoff.isoformat()}
-    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news,queried,list(events.values())
+    # All-leagues scoreboard is discovery-only because many events lack a
+    # reliable competition code. It must not be used as a model training league.
+    found={str(e["id"]) for e in events.values() if e.get("source","").startswith("ESPN") and e["sport"]=="football"}
+    extra=[];code="espn:all";stats[code]={"name":"ESPN all football fixtures (discovery)","sport":"football","ok":0,"errors":0,"events":0,"last_error":None,"today_ok":False}
+    for day in (today,yesterday):
+        row=stats[code]
+        try:
+            url=f"{BASE}/soccer/all/scoreboard?"+urllib.parse.urlencode({"dates":day.strftime("%Y%m%d"),"limit":500})
+            data=request(url)
+            if not isinstance(data.get("events"),list):raise ValueError("Missing discovery events")
+            if day==today:row["today_ok"]=True
+            row["ok"]+=1
+            if len(data["events"])>=500:row["last_error"]="Provider response capped; coverage incomplete"
+            for raw in data["events"]:
+                if str(raw.get("id")) in found:continue
+                season=raw.get("season") or {};slug=str(season.get("slug") or "")
+                label=re.sub(r"^\d{4}(?:-\d{2,4})?-","",slug).replace("-"," ").title()[:100] or "Competition not identified"
+                e=parse_event(raw,("football","soccer","all",label))
+                if not e:continue
+                e.update({"league":"espn:all","reason":"Discovered football fixture; exact competition/model not yet verified."})
+                if moment(e["start"]).astimezone(TZ).date()==today:
+                    extra.append(e);found.add(str(e["id"]));row["events"]+=1
+        except Exception as ex:
+            row["errors"]+=1;row["last_error"]=str(ex)[:180]
+            if any(k in str(ex) for k in ("HTTP 401","HTTP 403","HTTP 429")):break
+    return hist,sorted(upcoming,key=lambda e:e["start"]),stats,news,queried,[*events.values(),*extra]
 def match_news(e,news):
     names=[str(e[s]).lower().strip() for s in ("home","away")]
     out=[]

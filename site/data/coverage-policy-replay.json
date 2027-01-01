@@ -1,0 +1,171 @@
+{
+  "input_sha256": "6556f2b0a907897bdcb5857768028eb4158fd188db3a65dc7f08a5be3a6a235e",
+  "unique_valid": 7091,
+  "matches_forecast": 4093,
+  "forecast_days": 91,
+  "baseline": {
+    "tickets": {
+      "standard:balanced": {
+        "n": 106,
+        "wins": 81,
+        "observed": 0.7641509433962265,
+        "mean_probability": 0.6421485063694434,
+        "brier": 0.1958829877042326,
+        "wilson95": [
+          0.6749843605150814,
+          0.8348406966581572
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:conservative": {
+        "n": 45,
+        "wins": 37,
+        "observed": 0.8222222222222222,
+        "mean_probability": 0.7551411574119778,
+        "brier": 0.1558302405276045,
+        "wilson95": [
+          0.6866989315634587,
+          0.9070572107414617
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:higher": {
+        "n": 84,
+        "wins": 37,
+        "observed": 0.44047619047619047,
+        "mean_probability": 0.5373818244372738,
+        "brier": 0.2565476418417066,
+        "wilson95": [
+          0.3392278217957345,
+          0.5469309002676157
+        ],
+        "mean_legs": 2.0
+      }
+    },
+    "portfolio": {
+      "days_complete": 44,
+      "days_any_win": 40,
+      "tickets_settled": 235,
+      "days_pending": 0
+    }
+  },
+  "rejected_aggressive_thresholds": {
+    "tickets": {
+      "standard:balanced": {
+        "n": 103,
+        "wins": 74,
+        "observed": 0.7184466019417476,
+        "mean_probability": 0.6189104215597184,
+        "brier": 0.2113294612741793,
+        "wilson95": [
+          0.624947994087061,
+          0.7962362637301188
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:conservative": {
+        "n": 57,
+        "wins": 48,
+        "observed": 0.8421052631578947,
+        "mean_probability": 0.7394013416907543,
+        "brier": 0.14997717631756505,
+        "wilson95": [
+          0.726365780957114,
+          0.9146430025068315
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:higher": {
+        "n": 72,
+        "wins": 23,
+        "observed": 0.3194444444444444,
+        "mean_probability": 0.478960802063875,
+        "brier": 0.2441388383260864,
+        "wilson95": [
+          0.22325457048556474,
+          0.43392565777966174
+        ],
+        "mean_legs": 2.0
+      }
+    },
+    "portfolio": {
+      "days_complete": 44,
+      "days_any_win": 40,
+      "tickets_settled": 232,
+      "days_pending": 0
+    }
+  },
+  "selected_narrow_thresholds": {
+    "tickets": {
+      "standard:balanced": {
+        "n": 102,
+        "wins": 74,
+        "observed": 0.7254901960784313,
+        "mean_probability": 0.6200884110407353,
+        "brier": 0.21031417506188393,
+        "wilson95": [
+          0.6318925545739451,
+          0.8027191670931499
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:conservative": {
+        "n": 57,
+        "wins": 48,
+        "observed": 0.8421052631578947,
+        "mean_probability": 0.7394013416907543,
+        "brier": 0.14997717631756505,
+        "wilson95": [
+          0.726365780957114,
+          0.9146430025068315
+        ],
+        "mean_legs": 2.0
+      },
+      "standard:higher": {
+        "n": 83,
+        "wins": 43,
+        "observed": 0.5180722891566265,
+        "mean_probability": 0.536705125498747,
+        "brier": 0.2499748127360215,
+        "wilson95": [
+          0.4121756969766282,
+          0.6223699585617313
+        ],
+        "mean_legs": 2.0
+      }
+    },
+    "portfolio": {
+      "days_complete": 44,
+      "days_any_win": 40,
+      "tickets_settled": 242,
+      "days_pending": 0
+    }
+  },
+  "policy": [
+    [
+      "conservative",
+      "Conservative",
+      0.65,
+      1.001,
+      2,
+      0.75
+    ],
+    [
+      "balanced",
+      "Balanced",
+      0.55,
+      0.65,
+      2,
+      0.65
+    ],
+    [
+      "higher",
+      "Higher risk",
+      0.4,
+      0.55,
+      2,
+      0.55
+    ]
+  ],
+  "limitations": "Same retrospective score-only sample used for policy comparison, not an independent forward test or ROI. No historical odds/news/injury snapshot; new competitions are not covered by this sample. Actual issued tickets remain unchanged."
+}
