@@ -1,5 +1,5 @@
 """Fail-closed integrity check before publishing new dashboard or archive data."""
-import gzip,json,math,subprocess
+import gzip,json,math,subprocess,datetime as dt
 from pathlib import Path
 from .identity import moment
 from .model import actual
@@ -30,6 +30,10 @@ def errors(ledger,tickets,dashboard,previous=None,stat_cache=None):
                 if r.get('settled'):
                     y=actual(m,r['settled']['home'],r['settled']['away'])
                     require(m.get('actual')==(y if y in {o['id'] for o in outcomes} else None),key+': settlement mismatch '+m['id'])
+            shadow=r.get('challenger')
+            if shadow:
+                require(moment(shadow['forecast_at'])==moment(r['forecast_at']) and moment(shadow['history_cutoff'])<=moment(shadow['forecast_at'])-dt.timedelta(hours=6),key+': invalid challenger timestamp')
+                require(all(type(shadow[k]) in (int,float) and math.isfinite(shadow[k]) and 0<=shadow[k]<=1 for k in ('home_p','away_p')) and abs(shadow['home_p']+shadow['away_p']-1)<.00001,key+': invalid challenger probability')
             extra=r.get('expanded_markets',[])
             require(len({m['id'] for m in extra})==len(extra),key+': duplicate supplemental markets')
             for m in extra:
@@ -139,7 +143,7 @@ def main():
         if not path.endswith('.json.gz'):continue
         old=json.loads(gzip.decompress(subprocess.check_output(['git','show','HEAD:'+path],cwd=root)))
         for key,row in old['matches'].items():
-            if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key])):problems.append(key+': archived forecast removed or changed')
+            if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key]) or row.get('challenger')!=ledger[key].get('challenger')):problems.append(key+': archived forecast removed or changed')
         for key,t in old['parlays'].items():
             if key not in tickets or t['legs']!=tickets[key]['legs']:problems.append(key+': archived ticket removed or changed')
     try:

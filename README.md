@@ -104,3 +104,10 @@ seen by the open browser. Read state is stored only locally. No OS/background
 push or live in-play betting model is supplied. Optional Telegram posting is
 disabled unless configured with GitHub Actions secrets and an enable variable.
 The independent deploy must succeed before a neutral digest is sent.
+
+### Phase 2: independent model research and operational health
+
+The Performance view separates historical challenger results, prospective
+frozen challenger evaluation, strict same-time price comparisons, corner-mega
+policy reconstruction and missing settlement/edition health. See
+[phase 2 research and limitations](docs/development-phase-2.md).

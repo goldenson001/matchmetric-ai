@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded,corner_tickets,notifications
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded,corner_tickets,notifications,challenger,monitoring
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -212,8 +212,9 @@ def main():
     models,reports=tune(hist,research,read_json(PUBLIC/"multisport-research.json",{}),read_json(PUBLIC/"euro-odds-research.json",{}))
     settle(ledger,hist)
     feedback=feedback_calibration(ledger)
+    shadow=challenger.AsOf(hist)
     rows=[];missing=[];active_keys=set()
-    for e in upcoming:
+    for e in sorted(upcoming,key=lambda e:moment(e["start"])):
         # Keep today's slate fixed after its first edition. Tomorrow's early
         # fixtures may still be archived before midnight.
         key=reconcile_key(e,ledger,now_iso())
@@ -252,6 +253,8 @@ def main():
         c={**c,"home_mu":round(c["home_mu"],2),"away_mu":round(c["away_mu"],2),"margin_sd":round(c["margin_sd"],2),"total_sd":round(c["total_sd"],2)}
         n=match_news(e,news);row={**e,"key":key,"fixture_key":event_key(e),"forecast_at":generated,"model":params["name"],"model_version":VERSION,"context":c,"markets":markets,"calibration_power":power,"news":n,"news_flag":news_flag(n),"validation":reports.get(e["league"],{"model":params["name"],"validation":0,"holdout":0,"brier":None})}
         if builder_record:row["builder"]=builder_record
+        candidate=shadow.forecast(e,generated)
+        if candidate:row["challenger"]=candidate
         archive.record_quote(row,e.get("quote"))
         for q in e.get("market_quotes",[])+e.get("moneyline_quotes",[]):archive.record_quote(row,q)
         availability.attach(row,lineups.get(event_key(e)) or availability.nfl_observation(e,nfl_reports,now_iso()))
@@ -359,6 +362,10 @@ def main():
         "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"expanded_status":market_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"corner_parlays":daily_corners,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
+    report["monitoring"]=monitoring.report(ledger,parlays,report)
+    report["corner_policy_replay"]=read_json(PUBLIC/"corner-policy-replay.json",{})
+    report["challenger_research"]=read_json(PUBLIC/"challenger-research.json",{})
+    report["challenger_prospective"]=challenger.prospective(ledger)
     report["ai"]=previous.get("ai",{"status":"disabled"}) if edition_locked else optional_ai(report)
     write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)
     notice=notifications.build(read_json(STATE/"notification-state.json",{}),report,ledger,parlays,report["generated_at"])
