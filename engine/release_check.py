@@ -56,6 +56,20 @@ def errors(ledger,tickets,dashboard,previous=None):
                 if all(quote):
                     price=math.prod(q['decimal'] for q in quote)
                     require(len({q['provider'] for q in quote})==1 and price>=2.0 and abs(t['quoted_combined_decimal']-round(price,3))<1e-8,key+': invalid quoted total')
+            if t.get('policy_version')=='adaptive-target-v1':
+                require(2<=len(ids)<=ticket_policy.MAX_ADAPTIVE_LEGS,key+': adaptive leg count')
+                require(t['target_min']<=product<t['target_max'] or product==1==t['target_max'],key+': adaptive risk band mismatch')
+                require(all(l['p']>=t['min_leg_probability'] for l in t['legs']),key+': adaptive leg floor')
+                seen=set()
+                for l in t['legs']:
+                    participants=ticket_policy.participants(l)
+                    require(not seen&participants,key+': repeated participant')
+                    seen.update(participants)
+                if t.get('quoted_combined_decimal') is not None:
+                    quote=[l.get('quote') for l in t['legs']]
+                    require(all(q and q.get('provider') in ticket_policy.verified_quotes(l,t['generated_at']) for q,l in zip(quote,t['legs'])),key+': invalid adaptive quote')
+                    if all(quote):
+                        require(len({q['provider'] for q in quote})==1 and abs(t['quoted_combined_decimal']-round(math.prod(q['decimal'] for q in quote),3))<1e-8,key+': adaptive price mismatch')
             leg_results=[];void=False
             for l in t['legs']:
                 r=ledger[l['event_key']];require(moment(t['generated_at'])<moment(r['start']),key+': late ticket')

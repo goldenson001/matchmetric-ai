@@ -37,8 +37,9 @@ function warning(){
 function parlayCard(p){
  const cls=p.tier||'conservative', legs=p.legs||[];
  let range=p.kind==='btts_win'?'Two football matches · 35%+ per combination':p.kind==='builder'?(cls==='conservative'?'65%+ per same-match combination':cls==='balanced'?'50–64.9% per combination':'35–49.9% per combination'):(cls==='conservative'?'85%+ each leg':cls==='balanced'?'80–84.9% each leg':'70–79.9% each leg');
- if(p.threshold_basis==='joint')range='Two fixtures · '+fmt(p.target_min)+(p.target_max>=1?'+':'–'+fmt(p.target_max))+' combined model estimate · '+fmt(p.min_leg_probability)+'+ per leg';
+ if(p.threshold_basis==='joint')range=(legs.length?legs.length+' fixtures':'2–4 fixtures')+' · '+fmt(p.target_min)+(p.target_max>=1?'+':'–'+fmt(p.target_max))+' combined model estimate · '+fmt(p.min_leg_probability)+'+ per leg';
  if(p.minimum_quoted_decimal)range+=' · minimum '+p.minimum_quoted_decimal.toFixed(2)+' quoted decimal';
+ else if(p.threshold_basis==='joint')range+=' · 2.00 odds target'+(p.quoted_combined_decimal!=null?' not reached':', unverified');
  const body=el('div',{class:'parlaybody'});
  if(!legs.length)body.append(el('div',{class:'parlayempty'},el('strong',{},'No qualifying parlay'),el('p',{},p.reason||'Awaiting eligible forecasts.')));
  else{
@@ -46,7 +47,7 @@ function parlayCard(p){
  body.append(el('div',{class:'joint'},el('div',{},el('small',{},'Combined estimate (independence assumption)'),el('div',{},el('strong',{},fmt(p.joint_estimate)))),badge(p.status||'pending',p.status==='lost'?'lost':p.status==='won'?'':'warn')));
  if(p.dependence_lower_bound!=null)body.append(el('small',{},'Dependence bounds (assuming calibrated legs): '+fmt(p.dependence_lower_bound)+'–'+fmt(p.dependence_upper_bound)));
  if(p.fair_decimal)body.append(el('small',{},'Model-implied fair decimal: '+p.fair_decimal+' (not a bookmaker offer)'));
- body.append(el('small',{},p.quoted_combined_decimal?'Quoted price product at publication: '+p.quoted_combined_decimal.toFixed(2)+' · '+(legs[0]?.quote?.provider||'source'):'Combined bookmaker price unavailable.'));
+ body.append(el('small',{},p.quoted_combined_decimal?'Quoted price product at publication: '+p.quoted_combined_decimal.toFixed(2)+' · '+(legs[0]?.quote?.provider||'source'):'Combined bookmaker price unavailable — 2.00 target not verified.'));
  }
  return el('div',{class:'card'},el('div',{class:'tierhead'},el('span',{class:'tiermark '+cls},cls==='conservative'?'◈':cls==='balanced'?'≋':'△'),el('div',{},el('h3',{},p.label),el('p',{},range))),body);
 }
@@ -123,7 +124,7 @@ function renderResults(){
  else target.append(el('div',{class:'matchlist'},items.map(matchRow)));
 }
 function parlays(){
- add(heading('Daily parlays','New tickets require at least 2.00 in verified same-bookmaker quoted decimal odds.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'New risk tiers apply to the entire two-leg model estimate, with a separate minimum per leg and held-out evidence. Archived tickets retain their original per-leg tiers. A combined estimate is not an empirically established win rate. Prices are displayed only if returned explicitly by the provider. Up to three distinct two-leg tickets per risk tier, with no fixture reused within the standard series. A 2.00 decimal requires more than a 50% win rate for profit at equal stakes, before any costs. More tickets do not ensure profit; series can overlap. Old tickets remain in the archive.'));
+ add(heading('Daily parlays','Targets 2.00+ decimal odds using 2–4 distinct fixtures when verified prices support it. Unpriced forecasts remain visible.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'New risk tiers apply to the entire multi-leg model estimate, with a separate minimum per leg and held-out evidence. Archived tickets retain their original per-leg tiers. A combined estimate is not an empirically established win rate. Prices are displayed only if returned explicitly by the provider. Up to three distinct tickets per risk tier, with no fixture reused within the standard series. A 2.00 decimal requires more than a 50% win rate for profit at equal stakes, before any costs. More tickets do not ensure profit; series can overlap. Previously issued tickets remain visible and archived; unquoted forecasts do not prove the odds target.'));
  add(el('p',{class:'footnote'},el('a',{href:'data/coverage-policy-replay.json',target:'_blank',rel:'noopener noreferrer'},'Compare original, rejected and revised thresholds on historical results.'),el('span',{},' · '),el('a',{href:'data/championship-cold-replay.json',target:'_blank',rel:'noopener noreferrer'},'Championship limited-history validation')));
  add(section('Recent parlay history','#archive','Full archive'));
  if(D.history_parlays.length)add(el('div',{class:'coverage-list'},D.history_parlays.map(p=>el('div',{class:'card inline'},el('div',{},el('strong',{},p.label+' · '+date(p.date)),el('p',{class:'small'},p.legs.length+' legs · '+fmt(p.joint_estimate)+' combined estimate')),badge(p.status,p.status==='lost'?'lost':p.status==='won'?'':'warn')))));

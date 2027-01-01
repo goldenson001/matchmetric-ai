@@ -100,6 +100,87 @@ def compose(options,day,ledger,kind,tiers,now,minimum=None):
             cards[-1]["minimum_quoted_decimal"]=minimum
             cards[-1]["reason"]="No unused evidence-qualified pair with fresh same-bookmaker prices totaling at least %.2f. No model-fair or unquoted ticket substituted."%minimum
     return cards
+MAX_ADAPTIVE_LEGS=4
+def adaptive_quoted(ranked,used,low,high,minimum,now):
+    """Search common-bookmaker combinations, shortest qualifying ticket first.
+    Bound search width per book/depth; evidence ranking remains primary."""
+    from collections import defaultdict
+    books=defaultdict(list)
+    for x in ranked:
+        ps=participants(x)
+        if x["event_key"] in used or ps&used:continue
+        for provider,q in verified_quotes(x,now).items():
+            books[provider].append(({**{k:v for k,v in x.items() if k not in ("quote","quote_options")},"quote":q},ps))
+    best={}
+    for provider,opts in books.items():
+        # Beam states: picks, participants, IDs, probability, price, evidence, Wilson, next index.
+        beam=[([],set(),set(),1.,1.,1.,1.,0)]
+        for depth in range(1,MAX_ADAPTIVE_LEGS+1):
+            next_beam=[]
+            for legs,ps,ids,p,price,e,w,start in beam:
+                for j in range(start,len(opts)):
+                    x,xps=opts[j]
+                    if x["event_key"] in ids or ps&xps:continue
+                    jp=p*x["p"]
+                    if jp<low:continue
+                    qp=price*x["quote"]["decimal"]
+                    ep=e*min(x["p"],x["qualification"].get("observed",x["p"]))
+                    wp=w*x["qualification"]["wilson_lower"]
+                    chosen=legs+[x]
+                    if depth>=2 and jp<high and qp>=minimum:
+                        score=(ep,wp,prod(history_rank(v) for v in chosen),-abs(qp-minimum),jp)
+                        if depth not in best or score>best[depth][0]:best[depth]=(score,chosen)
+                    if depth<MAX_ADAPTIVE_LEGS:
+                        next_beam.append((chosen,ps|xps,ids|{x["event_key"]},jp,qp,ep,wp,j+1))
+            if depth in best:break
+            # Keep both high-evidence and near-target alternatives in bounded search.
+            by_e=sorted(next_beam,key=lambda v:(v[5],v[6],v[4]),reverse=True)[:300]
+            by_price=sorted(next_beam,key=lambda v:(min(v[4],minimum),v[5],v[6]),reverse=True)[:300]
+            beam=list({tuple((x["event_key"],x["outcome_id"]) for x in v[0]):v for v in by_e+by_price}.values())
+            if not beam:break
+    return best[min(best)][1] if best else []
+
+def compose_daily(options,day,ledger,kind,tiers,now,target=2.0):
+    """Retain all issued daily tickets; fill remaining slots without changing them.
+    Target is a quoted-price preference, not a reason to suppress valid forecasts."""
+    existing=[t for t in ledger.values() if t.get("date")==day and t.get("kind","standard")==kind]
+    used=set()
+    for t in existing:
+        for x in t["legs"]:used.add(x["event_key"]);used.update(participants(x))
+    cards=[]
+    for tier,label,low,high,n,*floor in tiers:
+        issued=[t for t in existing if t.get("tier")==tier]
+        cards.extend(issued)
+        if not floor:continue
+        ranked=sorted((x for x in options if x["p"]>=floor[0] and (not x.get("allowed_tiers") or tier in x["allowed_tiers"])),
+                      key=lambda x:(-x["qualification"]["wilson_lower"],-history_rank(x),-x["p"],x["event_key"],x["outcome_id"]))
+        slots={t.get("slot",1) for t in issued}
+        for slot in (s for s in range(1,MAX_PER_TIER+1) if s not in slots):
+            picked=adaptive_quoted(ranked,used,low,high,target,now)
+            if not picked:
+                # The original evidence-qualified pair remains useful as a forecast,
+                # but is not advertised as having reached the bookmaker odds target.
+                picked=joint_pair(ranked,used,low,high)
+                if not picked:break
+                picked=priced_pair(*picked,0,now) or [{**{k:v for k,v in x.items() if k not in ("quote","quote_options")},"quote":None} for x in picked]
+            p=prod(x["p"] for x in picked)
+            quote=[x.get("quote") for x in picked]
+            price=prod(q["decimal"] for q in quote) if all(quote) else None
+            card={"kind":kind,"tier":tier,"slot":slot,"label":label+(" · "+str(slot) if slot>1 else ""),"date":day,"generated_at":now,
+                  "legs":picked,"status":"pending","target_min":low,"target_max":min(1,high),"joint_estimate":p,"fair_decimal":round(1/p,3),
+                  "quoted_combined_decimal":round(price,3) if price is not None else None,"target_quoted_decimal":target,
+                  "dependence_lower_bound":max(0,sum(x["p"] for x in picked)-len(picked)+1),"dependence_upper_bound":min(x["p"] for x in picked),
+                  "threshold_basis":"joint","min_leg_probability":floor[0],"policy_version":"adaptive-target-v1"}
+            if price is not None and price>=target:card["minimum_quoted_decimal"]=target
+            key=day+":"+kind+":"+tier+":adaptive:"+str(slot)
+            ledger[key]=card;cards.append(card)
+            for x in picked:used.add(x["event_key"]);used.update(participants(x))
+        if not any(t.get("tier")==tier for t in cards):
+            cards.append({"kind":kind,"tier":tier,"label":label,"legs":[],"date":day,"status":"unavailable","target_min":low,"target_max":min(1,high),
+                          "threshold_basis":"joint","min_leg_probability":floor[0],"target_quoted_decimal":target,
+                          "reason":"No unused evidence-qualified combination meets this risk band. No ticket forced."})
+    return cards
+
 def portfolio(tickets):
     """Count eligible days and any-win days, not a fictional independent portfolio probability."""
     groups=defaultdict(list)

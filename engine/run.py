@@ -168,7 +168,9 @@ def standard_candidates(rows,active_keys=None,cold_report=None):
                             "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"quote_options":list(valid_quotes.values()),"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate,**({"allowed_tiers":cold["allowed_tiers"]} if cold else {})})
     return choices
 def make_parlays(rows,day,parlay_ledger,active_keys=None,cold_report=None,minimum=None):
-    return tickets.compose(history_review.filter_legs(standard_candidates(rows,active_keys,cold_report),rows),day,parlay_ledger,"standard",TIERS,now_iso(),minimum=minimum)
+    options=history_review.filter_legs(standard_candidates(rows,active_keys,cold_report),rows)
+    if minimum is not None:return tickets.compose_daily(options,day,parlay_ledger,"standard",TIERS,now_iso(),target=minimum)
+    return tickets.compose(options,day,parlay_ledger,"standard",TIERS,now_iso())
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -347,7 +349,7 @@ def main():
     daily_parlays=edition.fixed_cards(daily_parlays,parlays)
     daily_builders=edition.fixed_cards(daily_builders,parlays)
     daily_btts_win=edition.fixed_cards(daily_btts_win,parlays)
-    # Legacy tickets remain archived, not presented as newly price-qualified.
+    # Previously issued tickets stay visible and remain unchanged.
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"edition_generated_at":(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso(),"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
         "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"expanded_status":market_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,

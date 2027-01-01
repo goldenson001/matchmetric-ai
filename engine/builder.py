@@ -107,7 +107,10 @@ def candidates(rows,active_keys,now):
 
 def select_tickets(rows,day,ledger,active_keys,now,minimum=None):
     from .history_review import filter_legs
-    return compose(filter_legs(candidates(rows,active_keys,now),rows),day,ledger,"builder",POLICIES["builder"],now,minimum=minimum)
+    from .tickets import compose_daily
+    options=filter_legs(candidates(rows,active_keys,now),rows)
+    if minimum is not None:return compose_daily(options,day,ledger,"builder",POLICIES["builder"],now,target=minimum)
+    return compose(options,day,ledger,"builder",POLICIES["builder"],now)
 def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None,minimum=None):
     """Live publication requires independent ticket-level evidence, not just
     per-combination hit rates. None is reserved for retrospective replay."""
@@ -117,7 +120,9 @@ def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None,minimum
         eligible=v.get("n",0)>=30 and v.get("observed",0)>=v.get("mean_estimate",1)-.08
     options=[x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS] if eligible else []
     from .history_review import filter_legs
-    cards=compose(filter_legs(options,rows),day,ledger,"btts_win",POLICIES["btts_win"],now,minimum=minimum)
+    from .tickets import compose_daily
+    options=filter_legs(options,rows)
+    cards=compose_daily(options,day,ledger,"btts_win",POLICIES["btts_win"],now,target=minimum) if minimum is not None else compose(options,day,ledger,"btts_win",POLICIES["btts_win"],now)
     if not eligible:
         for card in cards:
             if not card["legs"]:
