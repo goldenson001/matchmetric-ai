@@ -53,3 +53,11 @@ class NotificationTests(unittest.TestCase):
         self.assertIsNotNone(feed.parse_event(event,league))
         self.assertIsNone(feed.parse_event(None,league))
         self.assertIsNone(feed.parse_event({"competitions":[{"status":{"type":None},"competitors":[]}]},league))
+    def test_exact_record_references_enrich_old_alerts(self):
+        r={"home":"A","away":"B","start":START,"settled":{"home":1,"away":0,"settled_at":NOW}}
+        one=n.build({},report(),{"r":r},{"ticket":ticket()},NOW)
+        by_kind={e["kind"]:e for e in one["events"]}
+        self.assertEqual(by_kind["match_final"]["record"],{"type":"match","key":"r","date":"2027-01-01"})
+        self.assertEqual(by_kind["ticket_published"]["record"]["generated_at"],ISSUE)
+        old={**one,"events":[{k:v for k,v in e.items() if k!="record"} for e in one["events"]]}
+        self.assertEqual(n.build(old,report(),{"r":r},{"ticket":ticket()},NOW),one)

@@ -56,6 +56,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -v
           node tests/live.test.js
+          node tests/alerts.test.js
           node --check site/app.js
       - name: Bounded CC0 historical backfill and research validation
         if: steps.guard.outputs.run == 'true' && github.event_name == 'schedule' && github.event.schedule == '17 12 * * *'

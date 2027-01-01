@@ -38,3 +38,12 @@ class LiveResearchTests(unittest.TestCase):
         self.assertEqual(t.delivery_test("123:abc","456",read,lambda *a:sent.append(a) or True),"test message delivered")
         self.assertEqual(len(sent),1)
         self.assertNotEqual(t.delivery_test("123:abc","123",read,lambda *a:self.fail("wrong destination")),"test message delivered")
+    def test_self_identification_explicit_and_private(self):
+        def update(cid,content="/matchmetric_chatid",kind="private",at=2999):
+            return {"message":{"text":content,"date":at,"chat":{"type":kind,"id":cid},"from":{"id":cid,"is_bot":False}}}
+        sent=[]
+        reader=lambda *_:[update(456),update(789,"hello"),update(812,kind="group"),update(999,at=0)]
+        self.assertIn("delivered",t.reply_chat_id("123:abc",reader,lambda *a:sent.append(a) or True,now=3000))
+        self.assertEqual(len(sent),1)
+        self.assertEqual(sent[0][1],"456")
+        self.assertNotIn("delivered",t.reply_chat_id("123:abc",lambda *_:[update(456),update(789)],lambda *_:self.fail("ambiguous request"),now=3000))

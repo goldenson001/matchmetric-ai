@@ -1,6 +1,12 @@
 name: Telegram private delivery test
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Test saved destination or reply to a recent private setup command
+        type: choice
+        options: [test, setup]
+        default: test
 permissions:
   contents: read
 concurrency:
@@ -19,7 +25,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test explicitly configured destination
+        if: inputs.mode == 'test'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.DEMETRICSBOT }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -m engine.telegram_check --test-delivery
+      - name: Respond to a recent explicit private setup request
+        if: inputs.mode == 'setup'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.DEMETRICSBOT }}
+        run: python -m engine.telegram_check --reply-chat-id

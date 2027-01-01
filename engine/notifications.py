@@ -12,6 +12,7 @@ import re
 import urllib.request
 from pathlib import Path
 from .identity import moment
+from .archive import day_of
 
 SCHEMA=1
 MAX_EVENTS=180
@@ -32,6 +33,8 @@ def build(previous,report,ledger,tickets,now):
         if moment(at)<cutoff or moment(at)>moment(now):return
         eid=event_id(kind,*identity)
         events.setdefault(eid,{"id":eid,"kind":kind,"observed_at":at,"title":title,"detail":detail,"route":route,**fields})
+        # Enrich previously issued alerts in place; never change their original text or ID.
+        if "record" in fields:events[eid]["record"]=fields["record"]
     day=report["date"]
     edition_at=report.get("edition_generated_at") or now
     if report.get("matches") and report.get("status")!="source_unavailable":
@@ -43,21 +46,24 @@ def build(previous,report,ledger,tickets,now):
         label=t.get("label","Recorded parlay")
         earliest=min(l["start"] for l in t["legs"])
         route={"corner_mega":"corners","builder":"builders","btts_win":"combinations"}.get(t.get("kind"),"parlays")
-        add("ticket_published",issued,label+" published",f"{len(t['legs'])} fixtures · {t['joint_estimate']:.1%} model estimate. "+("Reported price product at publication." if t.get("quoted_combined_decimal") else "Bookmaker price unverified."),route,[key,issued],expires_at=earliest)
+        ref={"type":"ticket","date":t.get("date"),"generated_at":issued,"kind":t.get("kind","standard"),"tier":t.get("tier"),"slot":t.get("slot",1),"minimum_quoted_decimal":t.get("minimum_quoted_decimal")}
+        for old_event in events.values():
+            if old_event["kind"]=="ticket_settled" and any(old_event["id"]==event_id("ticket_settled",key,status,old_event["observed_at"]) for status in (*TERMINAL,"pending")):old_event["record"]=ref
+        add("ticket_published",issued,label+" published",f"{len(t['legs'])} fixtures · {t['joint_estimate']:.1%} model estimate. "+("Reported price product at publication." if t.get("quoted_combined_decimal") else "Bookmaker price unverified."),route,[key,issued],expires_at=earliest,record=ref)
         status=t.get("status","pending");old=state.get(key)
         if status in TERMINAL and (not old or old["status"]!=status):
             # On bootstrap display only currently known status, not a fictional earlier settlement time.
             if old or moment(issued)>=moment(now)-dt.timedelta(days=1):
-                add("ticket_settled",now,label+" · "+status.title(),"Recorded ticket status; see archive for selections and results.",route,[key,status,now])
+                add("ticket_settled",now,label+" · "+status.title(),"Recorded ticket status; see archive for selections and results.",route,[key,status,now],record=ref)
         elif old and old["status"] in TERMINAL and status=="pending":
-            add("ticket_settled",now,label+" · settlement revised","Ticket has returned to pending after a correction.",route,[key,status,now])
+            add("ticket_settled",now,label+" · settlement revised","Ticket has returned to pending after a correction.",route,[key,status,now],record=ref)
         state[key]={"status":status,"at":now}
     for key,r in ledger.items():
         s=r.get("settled")
         if not s or not s.get("settled_at"):continue
         at=s["settled_at"]
         add("match_final",at,r["home"]+" "+str(s["home"])+" – "+str(s["away"])+" "+r["away"],
-            "Corrected recorded final score." if r.get("settlement_corrections") else "Recorded final score.","matches",[key,at,s["home"],s["away"]])
+            "Corrected recorded final score." if r.get("settlement_corrections") else "Recorded final score.","matches",[key,at,s["home"],s["away"]],record={"type":"match","key":key,"date":day_of(r) if r.get("start") else day})
     items=sorted(events.values(),key=lambda x:(x["observed_at"],x["id"]),reverse=True)[:MAX_EVENTS]
     return {"schema":SCHEMA,"events":items,"ticket_state":state}
 
@@ -98,7 +104,7 @@ def send(token,chat,text):
 
 def telegram(root,now,sender=send):
     if os.getenv("ENABLE_TELEGRAM","").lower()!="true":return "disabled"
-    token=os.getenv("TELEGRAM_BOT_TOKEN","");chat=os.getenv("TELEGRAM_CHAT_ID","")
+    token=os.getenv("TELEGRAM_BOT_TOKEN","");chat=os.getenv("TELEGRAM_CHAT_ID","").strip()
     if not token or not chat:return "missing configuration"
     dashboard=json.loads((root/"site/data/dashboard.json").read_text())
     if not dashboard.get("generated_at") or moment(now)-moment(dashboard["generated_at"])>dt.timedelta(hours=3):return "stale snapshot"

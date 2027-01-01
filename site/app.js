@@ -266,6 +266,7 @@ function marketExplorer(m){
 }
 
 function showMatch(m){
+ $('dialog-title').textContent='Match analysis';
  selectedMatch=MatchLive.key(m);const body=$('detailbody');body.replaceChildren();
  body.append(el('div',{class:'matchhero'},el('span',{class:'eyebrow'},SPORT[m.sport]+' · '+m.league_name),el('h2',{},m.home+' vs '+m.away),el('p',{},date(m.start)+' · '+clock(m.start)+' Brussels'),scoreBoard(m)));
  if(!m.markets){body.append(historyBlocks(m,true),historySources(m),empty('Forecast unavailable',m.reason||'Insufficient historical evidence.'),marketExplorer(m));if(m.source_url)body.append(el('a',{class:'source-link',href:m.source_url,target:'_blank',rel:'noopener noreferrer'},'Fixture source'));if(!dialog.open)dialog.showModal();return}
@@ -342,6 +343,17 @@ function builders(){
  else add(empty('No football builder forecasts','Only fixtures with sufficient score history can be modeled. Other sports require a separately validated joint distribution.'));
  add(section('Builder history','#archive','All archived forecasts'));
 }
+async function fetchArchiveDay(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day||''))throw Error('Invalid archive date');
+ const ctl=new AbortController(),timeout=setTimeout(()=>ctl.abort(),20000);
+ try{
+  const r=await fetch('data/archive/'+day+'.json.gz?ts='+Date.now(),{cache:'no-store',signal:ctl.signal});if(!r.ok)throw Error('Archive unavailable');
+  const buf=await r.arrayBuffer(),bytes=new Uint8Array(buf);
+  const raw=bytes[0]===31&&bytes[1]===139?await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(buf);
+  const data=JSON.parse(raw);if(data.date!==day||!Array.isArray(data.matches)||!Array.isArray(data.parlays))throw Error('Invalid archive');
+  return data;
+ }finally{clearTimeout(timeout)}
+}
 let archiveToken=0;
 async function archive(){
  const token=++archiveToken;
@@ -366,15 +378,13 @@ async function archive(){
    const request=++serial;const day=select.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(day))return;
    results.replaceChildren(el('p',{class:'note'},'Loading '+day+'…'));
    try{
-    const r=await fetch('data/archive/'+day+'.json.gz?ts='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('Archive day unavailable');
-    const buf=await r.arrayBuffer(),bytes=new Uint8Array(buf);
-    const raw=bytes[0]===31&&bytes[1]===139?await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text():new TextDecoder().decode(buf);
-    const data=JSON.parse(raw);if(request!==serial||token!==archiveToken)return;snapshot=data;show();
+    const data=await fetchArchiveDay(day);if(request!==serial||token!==archiveToken||location.hash!=='#archive')return;snapshot=data;show();
    }catch(e){if(request===serial)results.replaceChildren(empty('Archive date unavailable','Could not load or decompress this archive. Retry refresh with a modern browser.'))}
   }
   select.addEventListener('change',getDay);filter.addEventListener('change',show);query.addEventListener('input',show);await getDay();
  }catch(e){if(token===archiveToken)root.replaceChildren(empty('Archive not yet available','Wait for the next successful pipeline run.'))}
 }
+let noticeSerial=0;
 const alertRoutes=new Set(['matches','parlays','builders','combinations','corners','archive']);
 function notices(){
  return [...(D?.notifications||[]),...liveNotices.values()].filter(e=>e&&typeof e.id==='string'&&typeof e.observed_at==='string').sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,200);
@@ -384,23 +394,45 @@ function alertCount(){
  btn.textContent=count?'🔔 '+Math.min(count,99)+(count>99?'+':''):'🔔';
  btn.setAttribute('aria-label',count+' unread notifications');btn.title='Notifications';
 }
-function markRead(){
- for(const e of notices())seenNotices.add(e.id);
+function rememberRead(ids){
+ for(const id of ids)seenNotices.add(id);
  try{localStorage.setItem('matchmetric-read-alerts',JSON.stringify([...seenNotices].slice(-400)))}catch{}
- alertCount();if(location.hash==='#alerts')render();
+ alertCount();
+}
+function markRead(){rememberRead(notices().map(e=>e.id));if(location.hash==='#alerts')render()}
+function ticketMatches(t,r){
+ return t.date===r.date&&t.generated_at===r.generated_at&&(t.kind||'standard')===r.kind&&t.tier===r.tier&&(t.slot||1)===r.slot&&(t.minimum_quoted_decimal??null)===(r.minimum_quoted_decimal??null);
+}
+async function openNotice(e){
+ rememberRead([e.id]);selectedMatch=null;const serial=++noticeSerial;
+ $('dialog-title').textContent='Notification details';const body=$('detailbody');
+ body.replaceChildren(el('div',{class:'card'},el('h2',{},e.title),el('p',{},e.detail),el('p',{class:'note'},date(e.observed_at)+' · '+clock(e.observed_at)+' Brussels')));
+ if(!dialog.open)dialog.showModal();
+ const r=e.record;
+ if(!r){if(alertRoutes.has(e.route))body.append(el('a',{class:'source-link',href:'#'+e.route,on:{click:()=>dialog.close()}},'Open related section'));return}
+ const current=r.type==='match'?[...D.matches,...D.unavailable].find(x=>MatchLive.key(x)===r.key):r.type==='ticket'?(D.history_parlays||[]).find(x=>ticketMatches(x,r)):null;
+ const display=record=>{if(r.type==='match')showMatch(record);else body.append(parlayCard(record))};
+ if(current){display(current);return}
+ const loading=el('p',{class:'note'},'Loading the exact archived record…');body.append(loading);
+ try{
+  const saved=await fetchArchiveDay(r.date);
+  if(serial!==noticeSerial||!dialog.open||location.hash!=='#alerts')return;
+  const record=r.type==='match'?saved.matches.find(x=>MatchLive.key(x)===r.key):r.type==='ticket'?saved.parlays.find(x=>ticketMatches(x,r)):null;
+  loading.remove();if(record)display(record);else body.append(el('p',{class:'note'},'No exact archived record was found. The original notification is retained.'));
+ }catch{if(serial===noticeSerial&&dialog.open)loading.textContent='Archived details unavailable. The original notification is retained.'}
 }
 function alerts(){
  const entries=notices();
  add(heading('Notifications','Published forecasts, recorded settlements, and provisional score changes while this page is open.'),warning()||el('span',{}));
  add(el('div',{class:'card inline'},el('div',{},el('strong',{},entries.filter(e=>!seenNotices.has(e.id)).length+' unread updates'),el('p',{class:'small'},'Read status stays on this browser. No account or personal contact information is collected.')),el('button',{class:'btn',type:'button',on:{click:markRead}},'Mark all read')));
- add(el('div',{class:'card coverage-list'},entries.length?entries.map(e=>el('div',{class:'coverage-row alert-row'},el('div',{},el('strong',{},e.title),el('p',{class:'small'},e.detail),el('small',{},date(e.observed_at)+' · '+clock(e.observed_at)+' Brussels')),el('div',{},badge(e.kind==='live_score'?'Provisional':e.kind==='match_final'?'Recorded score':seenNotices.has(e.id)?'Read':'New',e.kind==='live_score'?'warn':''),alertRoutes.has(e.route)?el('a',{class:'source-link',href:'#'+e.route},'View'):null))):empty('No notifications yet','Updates appear after the next verified publication or observed score change.')));
+ add(el('div',{class:'card coverage-list'},entries.length?entries.map(e=>el('div',{class:'coverage-row alert-row'},el('div',{},el('strong',{},e.title),el('p',{class:'small'},e.detail),el('small',{},date(e.observed_at)+' · '+clock(e.observed_at)+' Brussels')),el('div',{},badge(e.kind==='live_score'?'Provisional':e.kind==='match_final'?'Recorded score':seenNotices.has(e.id)?'Read':'New',e.kind==='live_score'?'warn':''),el('button',{class:'chip',type:'button',on:{click:()=>openNotice(e)}},'View details')))):empty('No notifications yet','Updates appear after the next verified publication or observed score change.')));
  add(el('p',{class:'footnote'},'Not live betting signals. Score observations can be delayed or corrected. Official result and ticket records follow the scheduled pipeline. Telegram delivery is optional and is activated by the site owner.'));
 }
 function recordLiveNotice(row,old,next){
  if(!old||!next||!['live','final'].includes(next.state)||!Number.isInteger(next.home)||!Number.isInteger(next.away))return;
  if(old.state===next.state&&old.home===next.home&&old.away===next.away)return;
  const key='live:'+MatchLive.key(row)+':'+next.state+':'+next.home+':'+next.away+':'+next.observed_at;
- liveNotices.set(key,{id:key,kind:'live_score',observed_at:next.observed_at,title:row.home+' '+next.home+' – '+next.away+' '+row.away,detail:next.state==='final'?'Provider reports final; awaiting archive verification.':'Provider score change; provisional.',route:'matches'});
+ liveNotices.set(key,{id:key,kind:'live_score',observed_at:next.observed_at,title:row.home+' '+next.home+' – '+next.away+' '+row.away,detail:next.state==='final'?'Provider reports final; awaiting archive verification.':'Provider score change; provisional.',route:'matches',record:{type:'match',key:MatchLive.key(row),date:D.date}});
  while(liveNotices.size>40)liveNotices.delete(liveNotices.keys().next().value);
 }
 function render(){
@@ -443,7 +475,7 @@ async function pollLive(){
     }catch{/* Retain last observed score, never invent a result. */}
    }));
   }
- }finally{liveBusy=false;updateVisibleScores(changed);alertCount();if(changed.size&&location.hash==='#alerts')render()}
+ }finally{liveBusy=false;updateVisibleScores(changed);alertCount();if(changed.size&&location.hash==='#alerts'&&!dialog.open)render()}
 }
 async function load(auto=false){
  if(snapshotBusy)return;snapshotBusy=true;$('refresh').disabled=true;
@@ -462,7 +494,8 @@ async function load(auto=false){
  finally{snapshotBusy=false;$('refresh').disabled=false;pollLive()}
 }
 $('alert-button').addEventListener('click',()=>{location.hash='#alerts'});$('refresh').addEventListener('click',()=>load(false));$('close').addEventListener('click',()=>dialog.close());
+dialog.addEventListener('close',()=>{noticeSerial++;selectedMatch=null;if(location.hash==='#alerts')render()});
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
-window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0)});
+window.addEventListener('hashchange',()=>{if(dialog.open)dialog.close();render();window.scrollTo(0,0)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){load(true);pollLive()}});
 setInterval(pollLive,60000);setInterval(()=>{if(!document.hidden)load(true)},120000);load();
