@@ -5,10 +5,16 @@ from .identity import moment
 from .model import actual
 from .builder import matches
 from .archive import load
+from . import expanded
 
 def probabilities(row):
     return {m['id']:tuple((o['id'],o['p']) for o in m['outcomes']) for m in row['markets']}
 
+def extra_frozen(row):
+    return {m['id']:{k:v for k,v in m.items() if k!='actual'} for m in row.get('expanded_markets',[])}
+def extra_preserved(old,new):
+    a,b=extra_frozen(old),extra_frozen(new)
+    return all(k in b and v==b[k] for k,v in a.items())
 def errors(ledger,tickets,dashboard,previous=None):
     failures=[]
     def require(ok,label):
@@ -24,6 +30,14 @@ def errors(ledger,tickets,dashboard,previous=None):
                 if r.get('settled'):
                     y=actual(m,r['settled']['home'],r['settled']['away'])
                     require(m.get('actual')==(y if y in {o['id'] for o in outcomes} else None),key+': settlement mismatch '+m['id'])
+            extra=r.get('expanded_markets',[])
+            require(len({m['id'] for m in extra})==len(extra),key+': duplicate supplemental markets')
+            for m in extra:
+                p=[o['p'] for o in m['outcomes']]
+                require(moment(m['forecast_at'])<moment(r['start']),key+': late supplemental market')
+                require(bool(p) and len({o['id'] for o in m['outcomes']})==len(p) and all(type(v) in (float,int) and math.isfinite(v) and 0<=v<=1 for v in p) and abs(sum(p)-1)<.0001,key+': invalid supplemental distribution '+m['id'])
+                require(m.get('actual') is None or m['actual'] in {o['id'] for o in m['outcomes']},key+': invalid supplemental settlement')
+                if r.get('settled') and m['id'] in expanded.SCORE:require(m.get('actual')==expanded.actual(m,r,None),key+': supplemental score settlement mismatch')
             b=r.get('builder')
             if b:
                 require(moment(b['forecast_at'])<moment(r['start']),key+': late builder')
@@ -51,11 +65,13 @@ def errors(ledger,tickets,dashboard,previous=None):
         except (KeyError,ValueError,TypeError,StopIteration) as e:failures.append(key+': malformed ticket '+type(e).__name__)
     rows=dashboard.get('matches',[]);require(len({r['key'] for r in rows})==len(rows),'duplicated dashboard matches')
     for r in rows:require(r['key'] in ledger and probabilities(r)==probabilities(ledger[r['key']]),r['key']+': dashboard not frozen ledger')
+    for r in rows:require(r['key'] in ledger and r.get('expanded_markets',[])==ledger[r['key']].get('expanded_markets',[]),r['key']+': supplemental dashboard mismatch')
     if previous and previous.get('date')==dashboard.get('date') and previous.get('status')!='initializing' and previous.get('matches'):
         require([r['key'] for r in rows[:len(previous['matches'])]]==[r['key'] for r in previous['matches']],'same-day edition removed or reordered frozen forecasts')
         before={r['key']:probabilities(r) for r in previous['matches']}
+        old_rows={r['key']:r for r in previous['matches']}
         for r in rows:
-            if r['key'] in before:require(probabilities(r)==before[r['key']],r['key']+': original forecast changed')
+            if r['key'] in before:require(probabilities(r)==before[r['key']] and extra_preserved(old_rows[r['key']],r),r['key']+': original forecast changed')
             else:require(moment(r['forecast_at'])<moment(r['start']),r['key']+': late addition after kickoff')
     return failures
 
@@ -73,7 +89,7 @@ def main():
         if not path.endswith('.json.gz'):continue
         old=json.loads(gzip.decompress(subprocess.check_output(['git','show','HEAD:'+path],cwd=root)))
         for key,row in old['matches'].items():
-            if key not in ledger or probabilities(row)!=probabilities(ledger[key]):problems.append(key+': archived forecast removed or changed')
+            if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key])):problems.append(key+': archived forecast removed or changed')
         for key,t in old['parlays'].items():
             if key not in tickets or t['legs']!=tickets[key]['legs']:problems.append(key+': archived ticket removed or changed')
     print('Release check:',len(ledger),'forecasts;',len(tickets),'tickets;',len(problems),'integrity failures')

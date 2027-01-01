@@ -12,15 +12,16 @@ def parse_lineup(fixture,data,observed):
         if comp["status"]["type"]["state"]!="pre" or not moment(observed)<moment(fixture["start"]):return None
         teams={x["homeAway"]:str(x["team"]["id"]) for x in comp["competitors"]}
         if teams!={"home":fixture["home_id"],"away":fixture["away_id"]}:return None
-        counts={}
+        counts={};starters={}
         for r in data.get("rosters",[]):
             side=r["homeAway"]
             if side not in teams or str(r["team"]["id"])!=teams[side] or side in counts:return None
             ids=[str(x["athlete"]["id"]) for x in r.get("roster",[]) if x.get("starter") is True]
             if len(ids)!=len(set(ids)) or len(ids)>11:return None
             counts[side]=len(ids)
+            starters[side]=[{"id":str(x["athlete"]["id"]),"name":str(x["athlete"].get("displayName") or x["athlete"].get("fullName") or "")[:120]} for x in r.get("roster",[]) if x.get("starter") is True and (x["athlete"].get("displayName") or x["athlete"].get("fullName"))]
         if set(counts)!={"home","away"}:return None
-        return {"source":"ESPN public match summary (unofficial interface)","observed_at":observed,"fixture_key":event_key(fixture),"kickoff":fixture["start"],"starter_counts":counts,"status":"reported_starting_elevens" if all(x==11 for x in counts.values()) else "not_complete",
+        return {"source":"ESPN public match summary (unofficial interface)","observed_at":observed,"fixture_key":event_key(fixture),"kickoff":fixture["start"],"starter_counts":counts,"starters":starters,"status":"reported_starting_elevens" if all(x==11 for x in counts.values()) else "not_complete",
                 "note":"Provider-marked starters observed before kickoff; not a guarantee of official final team sheets. Zero reports do not mean zero injuries."}
     except (ValueError,TypeError,KeyError,IndexError,AttributeError):return None
 def collect(fixtures,clock=now_iso,reader=request):

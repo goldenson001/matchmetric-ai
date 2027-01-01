@@ -69,3 +69,27 @@ Deployment is noncommercial informational analysis; no paid services or betting 
 The first successful Brussels-day publication locks match membership, market probabilities and ticket membership for that edition. Later scheduled jobs update settlement and provider observations; they do not insert new daily predictions or tickets. At 00:12 the next daily run begins, targeting publication by 00:30. Failed rollover retains the last valid edition. Each match card shows available same-league last-five results and up to five head-to-head scores (missing records are explicitly labelled). Browser-side ESPN public scoreboard observations refresh about every 60 seconds during a visible tab, only around kickoff and up to 24 hours after, with exact event/team identity or strict unique alias matching. OpenLigaDB is polled for verified final scores. No odds credits or new paid services are required. Provider failure, delayed scores, alias mismatches and unsupported live coverage may leave a fixture awaiting a score. Browser-observed finals are provisional until the scheduled ledger settlement; no browser observations alter official performance.
 
 For college basketball, the previous completed season is imported once from SportsDataverse for display-only head-to-head and recent scores. The current model and frozen forecast probabilities are unchanged. Supplemental history can fill genuine pre-forecast records missing from an older frozen context; never assume five matches exist.
+
+### Expanded match markets (research)
+The match explorer groups original score forecasts, 73 extra goal-distribution
+outcomes (joint result/total, BTTS/total, double chance/BTTS, clean sheets,
+win-to-nil, margin, parity), and separate statistical markets when evidence
+exists. The extra score markets use the exact frozen builder distribution.
+ESPN public soccer match summaries (unofficial, not a guaranteed feed) are
+collected with a bounded per-run request cap and cached. The parser requires
+exact match/team IDs, kickoff, final regulation status, verified final score,
+and explicit numerical fields; absent fields remain missing. Recent team and
+league data support HT/FT, half-time and second-half goals, corners, shots,
+shots on target, yellow/red cards, fouls and offsides. The statistical model
+requires >=20 prior same-league games and >=5 recent matches for each side,
+with a six-hour embargo and capped recent H2H weighting when available.
+Player estimates require a provider-reported starting eleven and >=5 observed
+previous starts with explicit player-level data (goal, assist, shot on target).
+They are conditional on starting and are not estimates of participation.
+Every extra market carries a separate pre-start timestamp; previous
+probabilities are immutable, and separate actuals require the correct match
+statistics. Missing actuals remain pending. Research-only markets never enter
+the existing automated ticket policy. The Data & models page displays actual
+coverage, a chronological statistical research replay, and the published
+score-market replay (512 Championship 2025/26 forecasts). No claim of
+calibration, profit, or coverage of every player/league.
