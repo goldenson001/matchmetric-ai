@@ -1,0 +1,29 @@
+[
+  {
+    "league": "mens-college-basketball",
+    "teams": [
+      "Gonzaga Bulldogs",
+      "Cornell Big Red"
+    ],
+    "date": "2027-01-01",
+    "source_url": "https://gozags.com/news/2026/12/30/mens-basketball-mbb-welcomes-cornell-on-new-years-eve"
+  },
+  {
+    "league": "mens-college-basketball",
+    "teams": [
+      "California Baptist Lancers",
+      "UC Santa Barbara Gauchos"
+    ],
+    "date": "2027-01-01",
+    "source_url": "https://cbulancers.com/news/2026/12/30/mens-basketball-mbb-preview-lancers-return-to-riverside-for-first-two-home-big-west-games"
+  },
+  {
+    "league": "womens-college-basketball",
+    "teams": [
+      "Louisiana Tech Lady Techsters",
+      "Coastal Carolina Chanticleers"
+    ],
+    "date": "2027-01-01",
+    "source_url": "https://latechsports.com/news/2026/12/30/womens-basketball-preview-la-tech-vs-coastal-carolina"
+  }
+]

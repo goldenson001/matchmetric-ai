@@ -69,7 +69,7 @@ def jobs_for(matches,now):
     jobs={}
     for m in matches:
         d=m.get('display_history') or m.get('context') or {}
-        no_h2h=len(d.get('h2h',[]))<5
+        no_h2h=len(d.get('h2h',[]))<5 and d.get('h2h_status')!='first_meeting'
         league=family(m['league'])
         category=definitions.get(league,('','soccer','',''))[1] if league=='espn:all' else definitions.get(league,('','','',''))[1]
         if not category:continue
@@ -85,7 +85,7 @@ def jobs_for(matches,now):
                 provider='nhl'
             elif m['league']!=league or not str(m.get('source','')).startswith('ESPN'):continue
             # Explicitly fetch both season conventions; exact timestamps are checked later.
-            seasons=['now']+[str(y) for y in range(now.year,now.year-4,-1)]
+            seasons=['now']+[str(y) for y in range(now.year,now.year-(10 if not d.get('h2h') else 4),-1)]
             if provider=='nhl':
                 seasons=['now']+[f'{y}{y+1}' for y in range(now.year-1,now.year-5,-1)]
             for i,season in enumerate(seasons):
@@ -112,8 +112,11 @@ def collect(matches,now,limit=60):
             archive.write(path(job),{**old,'checked_at':now.isoformat(),'error':str(exc)[:120]},True)
             return 0,str(exc)[:120]
     with ThreadPoolExecutor(max_workers=4) as pool:results=list(pool.map(fetch,todo))
+    unique,integrity=load()
+    return unique,{'attempted':len(todo),'successful':sum(e is None for _,e in results),'failed':sum(e is not None for _,e in results),'rows':len(unique),'cache_shards':len(list(CACHE.glob('*.json.gz'))),'errors':[e for _,e in results if e][:10],**integrity}
+
+def load():
     rows=[]
     for p in CACHE.glob('*.json.gz'):
         rows.extend(archive.read(p,{}).get('rows',[]))
-    unique,integrity=dedupe_finals(rows)
-    return unique,{'attempted':len(todo),'successful':sum(e is None for _,e in results),'failed':sum(e is not None for _,e in results),'rows':len(unique),'cache_shards':len(list(CACHE.glob('*.json.gz'))),'errors':[e for _,e in results if e][:10],**integrity}
+    return dedupe_finals(rows)

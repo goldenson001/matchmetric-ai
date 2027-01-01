@@ -1,6 +1,7 @@
 """Unique immutable daily ticket slots and conservative disjoint cohorts."""
 from collections import defaultdict
 from math import prod
+from .history_review import rank as history_rank
 MAX_PER_TIER=3
 # Whole-ticket model product bands. Two distinct events, with minimum
 # individual probabilities; evidence checks remain a separate mandatory gate.
@@ -25,7 +26,7 @@ def joint_pair(ranked,used,low,high):
             joint=a["p"]*b["p"]
             if not low<=joint<high or a["event_key"]==b["event_key"] or pa&pb:continue
             # Shrink ranking for overconfidence. Not a calibrated joint estimator.
-            score=(ea*eb,wa*wb,joint)
+            score=(ea*eb,wa*wb,history_rank(a)*history_rank(b),joint)
             if best_score is None or score>best_score:best=[a,b];best_score=score
     return best or []
 
@@ -43,7 +44,7 @@ def compose(options,day,ledger,kind,tiers,now):
     cards=[]
     for tier,label,low,high,n,*floor in tiers:
         prefix=day+":"+("" if kind=="standard" else kind+":")+tier
-        ranked=sorted((x for x in options if (x["p"]>=floor[0] if floor else low<=x["p"]<high) and (not x.get("allowed_tiers") or tier in x["allowed_tiers"])),key=lambda x:(-x["qualification"]["wilson_lower"],-x["p"],x["event_key"],x["outcome_id"]))
+        ranked=sorted((x for x in options if (x["p"]>=floor[0] if floor else low<=x["p"]<high) and (not x.get("allowed_tiers") or tier in x["allowed_tiers"])),key=lambda x:(-x["qualification"]["wilson_lower"],-history_rank(x),-x["p"],x["event_key"],x["outcome_id"]))
         before=len(cards)
         for slot in range(1,MAX_PER_TIER+1):
             key=prefix if slot==1 else prefix+":"+str(slot)

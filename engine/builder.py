@@ -106,7 +106,8 @@ def candidates(rows,active_keys,now):
     return options
 
 def select_tickets(rows,day,ledger,active_keys,now):
-    return compose(candidates(rows,active_keys,now),day,ledger,"builder",POLICIES["builder"],now)
+    from .history_review import filter_legs
+    return compose(filter_legs(candidates(rows,active_keys,now),rows),day,ledger,"builder",POLICIES["builder"],now)
 def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None):
     """Live publication requires independent ticket-level evidence, not just
     per-combination hit rates. None is reserved for retrospective replay."""
@@ -115,7 +116,8 @@ def select_btts_win(rows,day,ledger,active_keys,now,policy_evidence=None):
         v=policy_evidence
         eligible=v.get("n",0)>=30 and v.get("observed",0)>=v.get("mean_estimate",1)-.08
     options=[x for x in candidates(rows,active_keys,now) if x["outcome_id"] in WIN_KEYS] if eligible else []
-    cards=compose(options,day,ledger,"btts_win",POLICIES["btts_win"],now)
+    from .history_review import filter_legs
+    cards=compose(filter_legs(options,rows),day,ledger,"btts_win",POLICIES["btts_win"],now)
     if not eligible:
         for card in cards:
             if not card["legs"]:

@@ -29,12 +29,13 @@ def parse(data, season, division):
     if len(out)<100:raise ValueError('incomplete archive')
     return {'matches':out,'league':'eng.'+str(division),'source':'OpenFootball England (public domain)','source_url':url(season,division)}
 def url(season,division):
-    return 'https://openfootball.github.io/england/'+season+'_'+{1:'1-premierleague',2:'2-championship',3:'3-league1',4:'4-league2'}[division]+'.json'
+    names={1:'1-premierleague',2:'2-championship',3:'3-league1',4:'4-league2'} if int(season[:4])>=2004 else {1:'1-premierleague',2:'2-division1',3:'3-division2',4:'4-division3'}
+    return 'https://openfootball.github.io/england/'+season+'_'+names[division]+'.json'
 
 def collect(limit=12):
     CACHE.mkdir(parents=True,exist_ok=True)
     # Prioritize recent active lower divisions; do not starve them behind Championship.
-    jobs=[(y,d) for y in range(2025,2015,-1) for d in (3,4,2,1)]+[(y,2) for y in (2014,2012,2015,2013,2011,2010)]
+    jobs=list(dict.fromkeys([(y,d) for y in (2013,2005,2014,2015,2016,2000,2003) for d in (3,4)]+[(y,d) for y in range(2025,1999,-1) for d in (3,4,2,1)]))
     attempted=0;errors=[]
     for y,d in jobs:
         s=f'{y}-{str(y+1)[-2:]}';p=CACHE/f'{s}-{d}.json.gz'
@@ -45,7 +46,7 @@ def collect(limit=12):
         except Exception as exc:
             errors.append(f'{s}/{d}: {str(exc)[:100]}')
             if 'HTTP 403' in str(exc) or 'HTTP 429' in str(exc):break
-    return {'attempted':attempted,'errors':errors,'shards':len(list(CACHE.glob('*.json.gz')))}
+    return {'version':2,'attempted':attempted,'errors':errors,'shards':len(list(CACHE.glob('*.json.gz')))}
 
 def load():
     rows=[]
@@ -60,10 +61,34 @@ def load():
 
 def supplement(e,history,records,as_of):
     base=display_form(e,history,as_of)
-    if e['sport']!='football':return base
     cutoff=min(moment(e['start']),moment(as_of))-dt.timedelta(hours=6)
     # Date-only archives: exclude the entire cutoff day (no invented time).
     date=cutoff.astimezone(TZ).date().isoformat()
+    if e['sport']!='football':
+        # Explicit date-only official records, never presented as timed model inputs.
+        hh=list(base.get('h2h_all',base['h2h']))
+        h,a=normalize(e['home']),normalize(e['away'])
+        for side,t in [('home',h),('away',a)]:
+            form=list(base[side+'_form'])
+            for r in records:
+                if r.get('sport')!=e['sport'] or r['league']!=e['league'] or r['match_date']>=date:continue
+                rh,ra=normalize(r['home']),normalize(r['away'])
+                if t not in (rh,ra):continue
+                f,g,o=(r['home_score'],r['away_score'],r['away']) if t==rh else (r['away_score'],r['home_score'],r['home'])
+                form.append({'date':r['match_date'],'opponent':o,'for':f,'against':g,'source':r['source'],'source_url':r['source_url']})
+                if side=='home' and {rh,ra}=={h,a}:hh.append({'date':r['match_date'],'home':r['home'],'away':r['away'],'home_score':r['home_score'],'away_score':r['away_score'],'source':r['source'],'source_url':r['source_url']})
+            groups={}
+            for r in form:groups.setdefault((r['date'],normalize(r['opponent'])),[]).append(r)
+            base[side+'_form']=sorted((v[-1] for v in groups.values() if len({(x['for'],x['against']) for x in v})==1),key=lambda x:x['date'])[-5:]
+        groups={}
+        for r in hh:groups.setdefault((r['date'],*sorted((normalize(r['home']),normalize(r['away'])))),[]).append(r)
+        hh=sorted((v[-1] for v in groups.values() if len({(normalize(x['home']),x['home_score'],x['away_score']) for x in v})==1),key=lambda x:x['date'])
+        base.update(h2h=hh[-5:],h2h_all=hh)
+        if not hh:
+            for case in json.loads((ROOT/'engine'/'verified_first_meetings.json').read_text()):
+                if case['league']==e['league'] and {normalize(t) for t in case['teams']}=={h,a} and moment(e['start']).astimezone(TZ).date().isoformat()==case['date']:
+                    base.update(h2h_status='first_meeting',h2h_status_source=case['source_url']);break
+        return base
     region=e['league'].split('.')[0]
     if e['league'].startswith('of:'):region={'en':'eng','es':'esp','it':'ita','fr':'fra','nl':'ned','pt':'por','be':'bel'}.get(e['league'][3:].split('.')[0],region)
     if e['league'].startswith('ol:'):region='ol:bl'
@@ -74,7 +99,7 @@ def supplement(e,history,records,as_of):
         if not ({h,a}&set(k[1:])):return
         groups.setdefault(k,[]).append(r)
     for r in records:
-        if r['match_date']<date and permitted(r['league']):add(r)
+        if r.get('sport','football')=='football' and r['match_date']<date and permitted(r['league']):add(r)
     for x in history:
         if x.get('sport')=='football' and valid(x) and permitted(x['league']) and moment(x['start'])<=cutoff:
             add({**x,'match_date':moment(x['start']).astimezone(TZ).date().isoformat()})
@@ -88,5 +113,5 @@ def supplement(e,history,records,as_of):
             else:continue
             out.append({'date':r['match_date'],'opponent':o,'for':f,'against':g,'source':r.get('source'),'source_url':r.get('source_url')})
         return out[-5:]
-    hh=[{'date':r['match_date'],'home':r['home'],'away':r['away'],'home_score':r['home_score'],'away_score':r['away_score'],'source':r.get('source'),'source_url':r.get('source_url')} for r in rows if {club(r['home']),club(r['away'])}=={h,a}][-5:]
-    return {'home_form':form(h),'away_form':form(a),'h2h':hh}
+    hh=[{'date':r['match_date'],'home':r['home'],'away':r['away'],'home_score':r['home_score'],'away_score':r['away_score'],'source':r.get('source'),'source_url':r.get('source_url')} for r in rows if {club(r['home']),club(r['away'])}=={h,a}]
+    return {'home_form':form(h),'away_form':form(a),'h2h':hh[-5:],'h2h_all':hh}

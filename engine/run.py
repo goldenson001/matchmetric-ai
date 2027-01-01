@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -165,7 +165,7 @@ def standard_candidates(rows,active_keys=None,cold_report=None):
                             "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate,**({"allowed_tiers":cold["allowed_tiers"]} if cold else {})})
     return choices
 def make_parlays(rows,day,parlay_ledger,active_keys=None,cold_report=None):
-    return tickets.compose(standard_candidates(rows,active_keys,cold_report),day,parlay_ledger,"standard",TIERS,now_iso())
+    return tickets.compose(history_review.filter_legs(standard_candidates(rows,active_keys,cold_report),rows),day,parlay_ledger,"standard",TIERS,now_iso())
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -284,25 +284,16 @@ def main():
     # Explorer is a continuously merged fixture catalog, separate from the
     # immutable forecasts; show completed/live/inactive and late-discovered matches.
     missing=edition.explorer(day,rows,missing,observations,previous,now_iso())
-    # New tickets may fill empty slots only, with actual pre-kickoff timestamps;
-    # previously published tickets are retained by the immutable ticket ledger.
-    qualified_rows=[r for r in rows if r.get("validation",{}).get("validation_protocol")=="three-way-purged-v1"]
-    try:cold_report=deep_qualification.run()
-    except (OSError,ValueError,TypeError,KeyError) as ex:
-        print("Cold-history replay unavailable:",type(ex).__name__);cold_report={}
-    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys,cold_report)
-    daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso())
-    euro=read_json(PUBLIC/"euro-odds-research.json",{})
-    special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
-    daily_btts_win=builder.select_btts_win([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),special_evidence)
     # Supplemental score history is display-only, including previous college
     # season. Earlier forecast probabilities/context remain untouched.
     cutoff=(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso()
     display_hist,_=college_history.merge(hist,college_history.display_lookup(now_iso()))
-    deep_status=deep_history.collect(limit=16 if not previous.get("team_history") else 4) if not edition_locked or not previous.get("team_history") or dt.datetime.now(TZ).hour==12 else previous.get("deep_history",{})
+    deep_status=deep_history.collect(limit=16 if previous.get("deep_history",{}).get("version")!=2 else 4) if not edition_locked or previous.get("deep_history",{}).get("version")!=2 or dt.datetime.now(TZ).hour==12 else previous.get("deep_history",{})
     historical_display=deep_history.load()
     # Target actual gaps after incorporating the league archives, without retraining.
-    seed=[{**m,"display_history":deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))} for m in rows+missing]
+    cached,_=team_history.load()
+    initial_display,_=dedupe_finals(display_hist+cached)
+    seed=[{**m,"display_history":deep_history.supplement(m,initial_display,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))} for m in rows+missing]
     extra_history,team_status=team_history.collect(seed,dt.datetime.now(dt.timezone.utc),limit=60 if not previous.get("team_history") else 24)
     display_hist,_=dedupe_finals(display_hist+extra_history)
     def supplemental(m):
@@ -315,6 +306,17 @@ def main():
         m["display_history"]=supplemental(m)
         if m["key"] in ledger:ledger[m["key"]]["display_history"]=m["display_history"]
     missing=[{**m,"display_history":supplemental(m)} for m in missing]
+    # New tickets may fill empty slots only, with actual pre-kickoff timestamps;
+    # previously published tickets are retained by the immutable ticket ledger.
+    qualified_rows=[r for r in rows if r.get("validation",{}).get("validation_protocol")=="three-way-purged-v1"]
+    try:cold_report=deep_qualification.run()
+    except (OSError,ValueError,TypeError,KeyError) as ex:
+        print("Cold-history replay unavailable:",type(ex).__name__);cold_report={}
+    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys,cold_report)
+    daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso())
+    euro=read_json(PUBLIC/"euro-odds-research.json",{})
+    special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
+    daily_btts_win=builder.select_btts_win([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),special_evidence)
     stats=performance(ledger,parlays)
     daily_parlays=edition.fixed_cards(daily_parlays,parlays)
     daily_builders=edition.fixed_cards(daily_builders,parlays)
