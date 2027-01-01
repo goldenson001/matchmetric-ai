@@ -322,7 +322,7 @@ def main():
     check_time=now_iso()
     future=[e for e in upcoming if moment(e["start"])>moment(check_time)]
     recent_finals=[e for e in raw_history if event_key(e) in ledger and ledger[event_key(e)].get("expanded_markets") and dt.timedelta(hours=6)<=moment(check_time)-moment(e["start"])<=dt.timedelta(days=7)]
-    market_status=expanded.collect(future+recent_finals,raw_history+extra_history,market_cache,check_time,limit=72 if not previous.get("expanded_status") else 48)
+    market_status=expanded.collect(future+recent_finals,raw_history+extra_history,market_cache,check_time,limit=180 if len(market_cache)<200 else 72)
     write_gz(STATE/"expanded-stat-cache.json.gz",market_cache)
     # Only newly verified upcoming fixtures receive new forecasts; final rows receive actuals only.
     row_by_key={r["key"]:r for r in rows}
@@ -330,7 +330,7 @@ def main():
         fresh=row_by_key.get(key)
         if r.get("expanded_markets") or (fresh and key in active_keys):
             if fresh and key in active_keys:
-                expanded.attach(r,market_cache,now_iso(),lineups.get(r.get("fixture_key",key)))
+                expanded.attach(r,market_cache,now_iso(),lineups.get(r.get("fixture_key",key)) or next((o for o in reversed(r.get("availability_observations",[])) if o.get("starters") and o.get("status")=="reported_starting_elevens"),None))
             else:
                 expanded.attach({**r,"current_fixture_verified":False},market_cache,now_iso())
             if fresh:fresh["expanded_markets"]=r.get("expanded_markets",[])

@@ -29,7 +29,7 @@ def collect(fixtures,clock=now_iso,reader=request):
     # Prioritize fixtures close to kick-off; never poll started matches or blocked endpoints.
     for e in sorted(fixtures,key=lambda x:x["start"]):
         if e["league"] not in SOCCER or not dt.timedelta(0)<moment(e["start"])-now<=dt.timedelta(hours=3):continue
-        if attempts>=6:break
+        if attempts>=16:break
         attempts+=1
         try:
             url=f"{BASE}/soccer/{e['league']}/summary?"+urllib.parse.urlencode({"event":e["id"]})

@@ -14,6 +14,9 @@ on:
       timezone: Europe/Brussels
     - cron: '17 1,2,4,6,8,10,14,16,18,20,22 * * *'
       timezone: Europe/Brussels
+    # Hourly coverage allows pre-kickoff team sheets to be observed.
+    - cron: '17 3,5,7,9,11,13,15,17,19,21,23 * * *'
+      timezone: Europe/Brussels
     - cron: '17 12 * * *'
       timezone: Europe/Brussels
 permissions:

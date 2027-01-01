@@ -40,6 +40,6 @@ class ExpandedTest(unittest.TestCase):
         self.assertEqual(expanded.stat_predictions(E,rows+[{**r,"start":E["start"]}],NOW),ms)
         self.assertEqual(expanded.player_predictions(E,rows,NOW,None),[])
         lineup={"status":"reported_starting_elevens","starters":{"home":[{"id":"88","name":"Example Player"}]}}
-        ps=expanded.player_predictions(E,rows,NOW,lineup);self.assertEqual(len(ps),2)
+        ps=expanded.player_predictions(E,rows,NOW,lineup);self.assertEqual(len(ps),3)
         self.assertIsNone(expanded.actual(ps[0],{"settled":{"home":2,"away":1}},{**r,"players":{}}))
 if __name__=="__main__":unittest.main()

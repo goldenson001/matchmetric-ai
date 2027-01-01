@@ -157,6 +157,11 @@ def stat_predictions(e,rows,now):
             out.append({**model.binary(f"stat_{kind}_total_{l}",f"{label} goals {l}",f"Over {l}",f"Under {l}",prob(lambda h,a:h+a>l),l),"stat_kind":kind,"evidence":ev})
     return out
 
+def player_value(stats,kind):
+    if kind=="goal_or_assist":
+        return int(stats["goal"]>0 or stats["assist"]>0) if "goal" in stats and "assist" in stats else None
+    if kind=="target_2":return int(stats["target"]>=2) if "target" in stats else None
+    return stats.get(kind)
 def player_predictions(e,rows,now,lineup):
     if not lineup or lineup.get("status")!="reported_starting_elevens":return []
     cutoff=min(moment(e["start"]),moment(now))-dt.timedelta(hours=6)
@@ -166,8 +171,9 @@ def player_predictions(e,rows,now,lineup):
         if side not in ("home","away"):continue
         for player in players:
             pid=player["id"]
-            for kind,(_,label) in PLAYER.items():
-                samples=[r["players"][pid]["stats"][kind] for r in hist if pid in r["players"] and r["players"][pid]["team"]==str(e[side+"_id"]) and kind in r["players"][pid]["stats"]][-12:]
+            for kind,label in [*( (k,v[1]) for k,v in PLAYER.items()),("goal_or_assist","To score or assist"),("target_2","2+ shots on target")]:
+                samples=[player_value(r["players"][pid]["stats"],kind) for r in hist if pid in r["players"] and r["players"][pid]["team"]==str(e[side+"_id"])]
+                samples=[v for v in samples if v is not None][-12:]
                 if len(samples)<5:continue
                 # Beta(1,1) smoothing, explicitly conditional on reported starter.
                 p=(sum(v>0 for v in samples)+1)/(len(samples)+2)
@@ -177,25 +183,47 @@ def player_predictions(e,rows,now,lineup):
 def collect(fixtures,history,cache,now,limit=72,reader=feed.request):
     """Round-robin coverage of recent team records; bounded, cache successful
     summaries and retry incomplete/failed summaries only after a day."""
-    jobs={};queues={}
-    for e in fixtures:
-        if not eligible(e):continue
+    jobs={};queues={};ready={}
+    # Fill minimum sample for an individual fixture before moving on. Use
+    # already cached records from both teams and avoid re-requesting a shared game.
+    future=sorted((e for e in fixtures if eligible(e) and moment(e["start"])>moment(now)),key=lambda e:e["start"])
+    for e in future:
         for side in ("home","away"):
             tid=str(e[side+"_id"]);key=(e["league"],tid)
             if key not in queues:
-                queues[key]=sorted((r for r in history if eligible(r) and r["league"]==e["league"] and tid in (str(r["home_id"]),str(r["away_id"])) and dt.timedelta(hours=6)<=moment(now)-moment(r["start"])<=dt.timedelta(days=240)),key=lambda r:r["start"],reverse=True)[:12]
+                games={id_of(r):r for r in history if eligible(r) and r["league"]==e["league"] and tid in (str(r["home_id"]),str(r["away_id"])) and dt.timedelta(hours=6)<=moment(now)-moment(r["start"])<=dt.timedelta(days=240)}
+                queues[key]=sorted(games.values(),key=lambda r:r["start"],reverse=True)[:12]
     for e in fixtures:
         if eligible(e) and model.valid(e) and moment(now)-moment(e["start"])>=dt.timedelta(hours=6):jobs[id_of(e)]=e
-    for i in range(12):
-        for xs in queues.values():
-            if len(xs)>i:jobs.setdefault(id_of(xs[i]),xs[i])
-    todo=[]
-    for k,e in jobs.items():
+    def has_stats(k,e):
         prev=cache.get(k,{})
-        if prev.get("start")!=e["start"]:prev={}
-        if prev.get("data") and prev["data"].get("stats") and moment(now)-moment(prev["checked_at"])<dt.timedelta(days=30):continue
-        if prev.get("checked_at") and moment(now)-moment(prev["checked_at"])<dt.timedelta(days=1):continue
-        todo.append((k,e))
+        return prev.get("start")==e["start"] and bool((prev.get("data") or {}).get("stats"))
+    def can_fetch(k,e):
+        prev=cache.get(k,{})
+        return prev.get("start")!=e["start"] or not prev.get("checked_at") or moment(now)-moment(prev["checked_at"])>=dt.timedelta(days=1)
+    def fill(key,target):
+        games=queues.get(key,[])
+        count=sum(has_stats(id_of(r),r) or id_of(r) in jobs for r in games)
+        for r in games:
+            if count>=target:return
+            k=id_of(r)
+            if k not in jobs and not has_stats(k,r) and can_fetch(k,r):
+                jobs[k]=r;count+=1
+    for e in future:
+        for side in ("home","away"):fill((e["league"],str(e[side+"_id"])),5)
+        league=e["league"]
+        existing=sum(bool(v.get("data") and v["data"].get("stats") and v["data"]["league"]==league and moment(now)-moment(v["data"]["start"])<=dt.timedelta(days=240)) for v in cache.values())
+        count=existing+sum(r["league"]==league and not has_stats(k,r) for k,r in jobs.items())
+        if count<20:
+            candidates=sorted((r for r in history if eligible(r) and r["league"]==league and dt.timedelta(hours=6)<=moment(now)-moment(r["start"])<=dt.timedelta(days=240)),key=lambda r:r["start"],reverse=True)
+            for r in candidates:
+                if count>=20:break
+                k=id_of(r)
+                if k not in jobs and not has_stats(k,r) and can_fetch(k,r):jobs[k]=r;count+=1
+    for target in (8,12):
+        for e in future:
+            for side in ("home","away"):fill((e["league"],str(e[side+"_id"])),target)
+    todo=[(k,e) for k,e in jobs.items() if not has_stats(k,e) and can_fetch(k,e)]
     def fetch(item):
         k,e=item
         try:
@@ -219,7 +247,7 @@ def actual(m,row,details):
     if (details["home_score"],details["away_score"])!=(row["settled"]["home"],row["settled"]["away"]):return None
     if m.get("player_kind"):
         p=details.get("players",{}).get(m["player_id"],{})
-        v=p.get("stats",{}).get(m["player_kind"])
+        v=player_value(p.get("stats",{}),m["player_kind"])
         return ("yes" if v>0 else "no") if v is not None and p.get("team")==m["player_team"] else None
     pair=details["stats"].get(m.get("stat_kind"))
     if pair is None:return None
