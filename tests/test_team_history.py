@@ -24,3 +24,8 @@ class TeamSchedule(unittest.TestCase):
         self.assertEqual(jobs[0][3],'17')
         self.assertEqual(jobs[0][-1],'now')
         self.assertIn(('espn','basketball','nba','23','2025'),jobs)
+    def test_discovered_football_history(self):
+        from engine.deep_history import supplement
+        base={'sport':'football','league':'espn:all','id':'a','home':'Newcastle Jets','away':'Wellington Phoenix','home_id':'1','away_id':'2','status':'final','home_score':2,'away_score':1,'start':'2024-01-01T10:00:00Z'}
+        game={**base,'id':'b','start':'2024-03-01T10:00:00Z','status':'scheduled'}
+        self.assertEqual(len(supplement(game,[base],[],game['start'])['h2h']),1)

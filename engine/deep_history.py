@@ -67,7 +67,7 @@ def supplement(e,history,records,as_of):
     region=e['league'].split('.')[0]
     if e['league'].startswith('of:'):region={'en':'eng','es':'esp','it':'ita','fr':'fra','nl':'ned','pt':'por','be':'bel'}.get(e['league'][3:].split('.')[0],region)
     if e['league'].startswith('ol:'):region='ol:bl'
-    def permitted(l):return l.startswith(region+'.') or (region=='ol:bl' and l.startswith(region))
+    def permitted(l):return l==e['league'] or l.startswith(region+'.') or (region=='ol:bl' and l.startswith(region))
     h,a=club(e['home']),club(e['away']);groups={}
     def add(r):
         k=(r['match_date'],club(r['home']),club(r['away']))

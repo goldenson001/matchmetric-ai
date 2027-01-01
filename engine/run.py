@@ -304,7 +304,6 @@ def main():
     # Target actual gaps after incorporating the league archives, without retraining.
     seed=[{**m,"display_history":deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))} for m in rows+missing]
     extra_history,team_status=team_history.collect(seed,dt.datetime.now(dt.timezone.utc),limit=60 if not previous.get("team_history") else 24)
-    from .identity import dedupe_finals
     display_hist,_=dedupe_finals(display_hist+extra_history)
     def supplemental(m):
         candidate=deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))
