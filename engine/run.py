@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -129,7 +129,7 @@ def performance(ledger,parlays):
     out["forecasts_total"]=len(ledger);out["tickets_total"]=len(parlays)
     return out
 TIERS=tickets.POLICIES["standard"]
-def standard_candidates(rows,active_keys=None):
+def standard_candidates(rows,active_keys=None,cold_report=None):
     choices=[]
     for r in rows:
         if r.get("settled") or r.get("inactive") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
@@ -137,18 +137,22 @@ def standard_candidates(rows,active_keys=None):
         if r.get("news_flag"):continue  # headline-based uncertainty gate, not a medical assertion
         c=r["context"]; rep=r.get("eligibility_validation",r["validation"])
         if r.get("calibration_power",1.0)!=rep.get("calibration_power",1.0):continue
-        if min(c["home_matches"],c["away_matches"])<7 :continue
+        cold=None
+        if min(c["home_matches"],c["away_matches"])<7:
+            cold=deep_qualification.evidence(r,cold_report,now_iso())
+            if not cold:continue
         allowed={"result","btts","dc_1X","dc_X2","dc_12","total_1.5","total_2.5","total_3.5"}
         for m in r["markets"]:
             if m["id"] not in allowed:continue
             # Non-football only winner is a common unambiguous market.
             if r["sport"]!="football" and m["id"]!="result":continue
             # Only validated exact market families, not a pooled holdout count.
-            evidence=rep.get("markets",{}).get(m["id"])
+            evidence=(cold if cold else rep).get("markets",{}).get(m["id"])
             if not evidence:continue
             o=max(m["outcomes"],key=lambda x:x["p"])
             gate=qualify(evidence,o["id"],o["p"])
             if not gate:continue
+            if cold:gate["source"]=cold["source"]
             # "Not double chance" duplicates result, don't select.
             if m["id"].startswith("dc_") and o["id"]!="yes":continue
             quote=r.get("quote") or {}
@@ -158,10 +162,10 @@ def standard_candidates(rows,active_keys=None):
             except (TypeError,KeyError,ValueError):q=None
             if q:q={**q,"provider":quote["provider"],"observed_at":quote["observed_at"],"estimated_edge":round(o["p"]*q["decimal"]-1,4)}
             choices.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],"league":r["league_name"],"start":r["start"],
-                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate})
+                            "market":m["label"],"market_id":m["id"],"outcome":o["label"],"outcome_id":o["id"],"p":o["p"],"quote":q,"fixture_signature":signature(r),"holdout_events":gate["n"],"qualification":gate,**({"allowed_tiers":cold["allowed_tiers"]} if cold else {})})
     return choices
-def make_parlays(rows,day,parlay_ledger,active_keys=None):
-    return tickets.compose(standard_candidates(rows,active_keys),day,parlay_ledger,"standard",TIERS,now_iso())
+def make_parlays(rows,day,parlay_ledger,active_keys=None,cold_report=None):
+    return tickets.compose(standard_candidates(rows,active_keys,cold_report),day,parlay_ledger,"standard",TIERS,now_iso())
 def optional_ai(report):
     """Optional opt-in single LLM call on retrieved facts. Never sets probabilities."""
     if os.environ.get("ENABLE_LLM","").lower()!="true" or not os.environ.get("GEMINI_API_KEY"):return {"status":"disabled","note":"Statistical AI operates without an external language model."}
@@ -283,7 +287,10 @@ def main():
     # New tickets may fill empty slots only, with actual pre-kickoff timestamps;
     # previously published tickets are retained by the immutable ticket ledger.
     qualified_rows=[r for r in rows if r.get("validation",{}).get("validation_protocol")=="three-way-purged-v1"]
-    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys)
+    try:cold_report=deep_qualification.run()
+    except (OSError,ValueError,TypeError,KeyError) as ex:
+        print("Cold-history replay unavailable:",type(ex).__name__);cold_report={}
+    daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys,cold_report)
     daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso())
     euro=read_json(PUBLIC/"euro-odds-research.json",{})
     special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})

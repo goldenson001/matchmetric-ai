@@ -33,3 +33,11 @@ The selected narrow change (65/55/40) produced conservative 48/57 (84.21%) vs 37
 All-league discovery also fetches ESPN's all-football scoreboard. Events without an exact competition identity are discoverable and eligible for live score display only, not for model training or ticket selection. Expanded leagues are not covered by this replay; independent calibration is still required.
 
 77 Python tests, Node live-score regression assertions and JavaScript syntax check passed locally.
+
+## Follow-up: Championship qualification for cold-team histories
+
+After the first successful deployment, 103 games were visible (75 forecasts), and Millwall–Wolves had five verified H2H and complete last-five form. Standard conservative/balanced tickets remained empty. The cold-history gate had excluded all new Championship forecasts with five prior games per team.
+
+A separate predeclared baseline-model replay used the 2024/25 Championship season for ticket qualification and 2025/26 for chronological evaluation, with a 35-day rolling input and two-day date-only purge. Of 557 test events, 390 had five or six prior matches per team. Independent season test: conservative 11/22 (50% vs 68.05% estimated, rejected); balanced 74/112 (66.07% vs 60.10% estimated); higher 15/29 (51.72% vs 53.77% estimated). This sample is distinct from the original multi-sport replay and not a profitability test.
+
+Only the passed tiers can use this explicitly cohort-matched evidence for an otherwise ineligible cold Championship forecast, with exact league/model/power/outcome/bin and mandatory minimum sample checks, no alteration of forecast probabilities. Live snapshot dry run: 75 qualified market options across 11 Championship fixtures, three disjoint balanced tickets possible. Existing issued higher tickets remain immutable. The conservative cohort gate is deliberately retained. The source report is site/data/championship-cold-replay.json.

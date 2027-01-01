@@ -31,4 +31,13 @@ class CoverageUpgrade(unittest.TestCase):
         self.assertEqual(tickets.POLICIES['standard'][0][2],.65)
         self.assertEqual(tickets.POLICIES['standard'][2][2],.40)
         self.assertEqual(tickets.POLICIES['standard'][0][-1],.75)
+    def test_cold_qualification_tier_restriction(self):
+        from engine import deep_qualification as D
+        row={**self.event(),'model':'balanced','calibration_power':1,'context':{'home_matches':5,'away_matches':6}}
+        report={'model':'balanced','power':1,'model_version':'1.4.0','test_last_date':'2026-05-23','source':'Verified test fixture','season':'2025-26','cohorts':{'5-6':{'n':390,'markets':{}}},'ticket_test':{'conservative':{'n':22,'observed':.5,'estimated':.68},'balanced':{'n':112,'observed':.66,'estimated':.60}}}
+        ev=D.evidence(row,report,'2027-01-01T04:00:00+00:00')
+        self.assertEqual(ev['allowed_tiers'],['balanced'])
+        legs=[{'event_key':str(i),'home':str(i),'away':str(i+3),'sport':'football','outcome_id':'yes','p':.82,'qualification':{'observed':.82,'wilson_lower':.70},'allowed_tiers':['balanced']} for i in range(2)]
+        cards=tickets.compose(legs,'d',{},'standard',tickets.POLICIES['standard'],'now')
+        self.assertFalse(cards[0]['legs'])
 if __name__=='__main__':unittest.main()

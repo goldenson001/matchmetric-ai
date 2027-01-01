@@ -43,7 +43,7 @@ def compose(options,day,ledger,kind,tiers,now):
     cards=[]
     for tier,label,low,high,n,*floor in tiers:
         prefix=day+":"+("" if kind=="standard" else kind+":")+tier
-        ranked=sorted((x for x in options if (x["p"]>=floor[0] if floor else low<=x["p"]<high)),key=lambda x:(-x["qualification"]["wilson_lower"],-x["p"],x["event_key"],x["outcome_id"]))
+        ranked=sorted((x for x in options if (x["p"]>=floor[0] if floor else low<=x["p"]<high) and (not x.get("allowed_tiers") or tier in x["allowed_tiers"])),key=lambda x:(-x["qualification"]["wilson_lower"],-x["p"],x["event_key"],x["outcome_id"]))
         before=len(cards)
         for slot in range(1,MAX_PER_TIER+1):
             key=prefix if slot==1 else prefix+":"+str(slot)
