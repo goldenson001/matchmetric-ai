@@ -1,1 +1,1 @@
-{"days":[{"builders":0,"date":"2027-01-01","matches":9,"parlays":0,"settled":0,"tickets_lost":0,"tickets_won":0,"void":0},{"builders":3,"date":"2026-12-31","matches":100,"parlays":0,"settled":62,"tickets_lost":0,"tickets_won":0,"void":0}],"schema":1,"total_matches":109,"total_parlays":0}
+{"days":[{"builders":4,"date":"2027-01-01","matches":44,"parlays":3,"settled":9,"tickets_lost":0,"tickets_won":0,"void":0},{"builders":3,"date":"2026-12-31","matches":100,"parlays":0,"settled":100,"tickets_lost":0,"tickets_won":0,"void":0}],"schema":1,"total_matches":144,"total_parlays":3}
