@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded,corner_tickets
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded,corner_tickets,notifications
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -284,6 +284,8 @@ def main():
     if not edition_locked and previous.get("matches") and not any(x["today_ok"] for x in coverage.values()):
         edition_locked=True
         day=previous["date"]
+        rows=[r for r in ledger.values() if local_day(r)==day]
+        active_keys.clear()
     if edition_locked:
         fixed=edition.fixed_rows(previous,rows,ledger)
         rows=fixed+[r for r in rows if not any(r["key"]==x["key"] or same_fixture(r,x) for x in fixed)]
@@ -359,6 +361,9 @@ def main():
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=previous.get("ai",{"status":"disabled"}) if edition_locked else optional_ai(report)
     write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)
+    notice=notifications.build(read_json(STATE/"notification-state.json",{}),report,ledger,parlays,report["generated_at"])
+    report["notifications"]=notice["events"]
+    write_json(STATE/"notification-state.json",notice)
     write_json(PUBLIC/"dashboard.json",report)
     print("Published:",len(rows),"forecasts;",len(missing),"unavailable;",stats["events_settled"],"settled.")
 if __name__=="__main__":main()

@@ -52,12 +52,7 @@ def request(url,headers=None):
         except (OSError,ValueError,urllib.error.HTTPError) as ex:
             old=ex
             if isinstance(ex,urllib.error.HTTPError) and ex.code in (400,401,403,404,429):
-                data=ex.read(4096)
-                if data.startswith(b"\x1f\x8b"):
-                    try:data=gzip.decompress(data)
-                    except (OSError,EOFError):data=b"Compressed error response"
-                detail=" ".join(data.decode("utf-8","replace").split())
-                old=RuntimeError(f"HTTP {ex.code}: {detail[:180]}")
+                old=RuntimeError(f"HTTP {ex.code}: provider request rejected")
                 break
             if attempt==0:time.sleep(.7)
     raise RuntimeError(f"{type(old).__name__}: {str(old)[:120]}")
@@ -77,8 +72,10 @@ def decimal(v):
     return None
 def extract_quote(c):
     for o in c.get("odds",[]) or []:
-        provider=(o.get("provider") or {}).get("name")
-        obj=o.get("moneyline") or {}
+        if not isinstance(o,dict):continue
+        provider_obj=o.get("provider") or {};obj=o.get("moneyline") or {}
+        if not isinstance(provider_obj,dict) or not isinstance(obj,dict):continue
+        provider=provider_obj.get("name")
         # Only explicit named side/price fields; never synthesize odds from model probabilities.
         prices={}
         for s in ("home","away","draw"):
@@ -93,7 +90,7 @@ def parse_event(event, league):
     sport,_,code,label=league
     try:
         c=event["competitions"][0]
-        participants={x["homeAway"]:x for x in c["competitors"]}
+        participants={x["homeAway"]:x for x in c["competitors"] if isinstance(x,dict) and x.get("homeAway") in ("home","away")}
         h,a=participants["home"],participants["away"]
         if not h.get("team") or not a.get("team"):return None
         start=iso_date(c.get("date") or event["date"])
@@ -116,14 +113,14 @@ def parse_event(event, league):
         else:return None
         home=h["team"];away=a["team"]
         if not (home.get("id") and away.get("id") and home["id"]!=away["id"] and (home.get("displayName") or home.get("name")) and (away.get("displayName") or away.get("name"))):return None
-        url=next((x.get("href") for x in event.get("links",[]) if safe_url(x.get("href"),{"www.espn.com","www.espn.co.uk","espn.com"})),None)
+        url=next((x.get("href") for x in (event.get("links") or []) if isinstance(x,dict) and safe_url(x.get("href"),{"www.espn.com","www.espn.co.uk","espn.com"})),None)
         return {"id":str(event["id"]),"sport":sport,"league":code,"league_name":label,"start":start,"status":state,
             "home_id":str(home["id"]),"away_id":str(away["id"]),"home":home.get("displayName") or home.get("name"),
             "away":away.get("displayName") or away.get("name"),"home_score":hs,"away_score":as_,
             "source":"ESPN public scoreboard","source_url":url or f"{BASE}/{league[1]}/{code}/scoreboard",
             "quote":extract_quote(c) if state=="scheduled" else None,"neutral":c.get("neutralSite") is True,
             "status_detail":str(status.get("shortDetail") or status.get("detail") or "")[:100]}
-    except (KeyError,IndexError,TypeError,ValueError):return None
+    except (KeyError,IndexError,TypeError,ValueError,AttributeError):return None
 def safe_url(url,hosts):
     if not isinstance(url,str):return False
     try:
@@ -330,8 +327,9 @@ def gather(history, today, queried=None, quick=False, history_budget=None):
             row["ok"]+=1
             if len(data["events"])>=500:row["last_error"]="Provider response capped; coverage incomplete"
             for raw in data["events"]:
+                if not isinstance(raw,dict):continue
                 if str(raw.get("id")) in found:continue
-                season=raw.get("season") or {};slug=str(season.get("slug") or "")
+                season=raw.get("season") or {};slug=str(season.get("slug") or "") if isinstance(season,dict) else ""
                 label=re.sub(r"^\d{4}(?:-\d{2,4})?-","",slug).replace("-"," ").title()[:100] or "Competition not identified"
                 e=parse_event(raw,("football","soccer","all",label))
                 if not e:continue

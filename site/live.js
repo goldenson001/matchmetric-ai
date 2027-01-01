@@ -9,7 +9,7 @@ const key=r=>r.key||r.league+':'+r.id;
 const count=x=>typeof x==='number'&&Number.isInteger(x)&&x>=0?x:typeof x==='string'&&/^\d+$/.test(x)?Number(x):null;
 const utcDay=t=>new Date(t).toISOString().slice(0,10).replaceAll('-','');
 function matchEspn(row,evt,now){
- const c=evt.competitions?.[0],parts=c?.competitors||[],h=parts.find(x=>x.homeAway==='home'),a=parts.find(x=>x.homeAway==='away');
+ const c=evt?.competitions?.[0],parts=Array.isArray(c?.competitors)?c.competitors:[],h=parts.find(x=>x?.homeAway==='home'),a=parts.find(x=>x?.homeAway==='away');
  if(!h?.team||!a?.team||!c)return null;
  const start=Date.parse(c.date||evt.date),original=Date.parse(row.start);
  if(!Number.isFinite(start)||!Number.isFinite(original))return null;
@@ -27,10 +27,10 @@ function matchEspn(row,evt,now){
  return {state,home,away,detail:display,source:'ESPN public scoreboard',observed_at:new Date(now).toISOString()};
 }
 function matchLiga(row,evt,now){
- if(String(evt.matchID)!==String(row.id)||String(evt.team1?.teamId)!==String(row.home_id)||String(evt.team2?.teamId)!==String(row.away_id))return null;
+ if(!evt||String(evt.matchID)!==String(row.id)||String(evt.team1?.teamId)!==String(row.home_id)||String(evt.team2?.teamId)!==String(row.away_id))return null;
  const raw=String(evt.matchDateTimeUTC||'');const start=Date.parse(raw+(/(?:Z|[+-]\d\d:\d\d)$/.test(raw)?'':'Z'));
  if(start!==Date.parse(row.start))return null;
- const final=evt.matchIsFinished===true,results=(evt.matchResults||[]).filter(x=>x.resultTypeID===2);
+ const final=evt.matchIsFinished===true,results=(Array.isArray(evt.matchResults)?evt.matchResults:[]).filter(x=>x?.resultTypeID===2);
  const score=results.length===1?results[0]:null,home=count(score?.pointsTeam1),away=count(score?.pointsTeam2);
  if(final&&start<now&&home!=null&&away!=null)return {state:'final',home,away,detail:'Final',source:'OpenLigaDB',observed_at:new Date(now).toISOString()};
  // OpenLigaDB's scheduled fixture alone cannot prove that play has started.

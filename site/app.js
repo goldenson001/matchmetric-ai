@@ -4,8 +4,10 @@ const main=$('main'), dialog=$('detail');
 const SPORT={'football':'Football','basketball':'Basketball','hockey':'Ice hockey','baseball':'Baseball','american-football':'American football'};
 const ICON={'football':'⚽','basketball':'🏀','hockey':'🏒','baseball':'⚾','american-football':'🏈'};
 let D=null, sport='all', find='', league='all', availability='all', selectedMatch=null;
-const liveScores=new Map();let liveBusy=false, snapshotBusy=false;
-const externalHosts=new Set(['www.espn.com','espn.com','www.espn.co.uk','site.api.espn.com','api.openligadb.de','openligadb.de','www.openligadb.de','github.com','cdn.nba.com','api-web.nhle.com','opendatacommons.org','www.retrosheet.org']);
+const liveScores=new Map();let liveBusy=false, snapshotBusy=false, snapshotFailed=false;
+const liveNotices=new Map();let seenNotices=new Set();
+try{const v=JSON.parse(localStorage.getItem('matchmetric-read-alerts')||'[]');if(Array.isArray(v))seenNotices=new Set(v.filter(x=>typeof x==='string').slice(-400))}catch{}
+const externalHosts=new Set(['www.espn.com','espn.com','www.espn.co.uk','site.api.espn.com','api.openligadb.de','openligadb.de','www.openligadb.de','github.com','cdn.nba.com','api-web.nhle.com','opendatacommons.org','www.retrosheet.org','aleagues.com.au','almanacstats.com','govandals.com','osubeavers.com','westminstergriffins.com','www.fotmob.com','www.stevenagefc.com','www.tntsports.co.uk','www.ultimatealeague.com','www.flashscore.com','www.cu-fc.com','www.skysports.com','www.11v11.com','gozags.com','cbulancers.com','latechsports.com','the-odds-api.com','docs.github.com','core.telegram.org','t.me','fr.const-court.be','nl.const-court.be']);
 function safeLink(v){if(typeof v!=='string')return false;if(v.startsWith('#')||/^data\/[a-z-]+\.json$/.test(v))return true;try{const u=new URL(v);return u.protocol==='https:'&&externalHosts.has(u.hostname)&&!u.username&&!u.password&&!u.port;}catch{return false;}}
 function el(tag,props={},...children){
   const n=document.createElement(tag);
@@ -25,6 +27,7 @@ function section(title,link,label){return el('div',{class:'sectionhead'},el('h2'
 function empty(title,details,glyph='◉'){return el('div',{class:'empty'},el('div',{class:'glyph'},glyph),el('h3',{},title),el('p',{},details))}
 function badge(t,status=''){return el('span',{class:'badge '+status},t)}
 function warning(){
+ if(snapshotFailed)return el('div',{class:'banner'},'Refresh failed. Showing the last loaded data; scores and forecast status may be stale.');
  const dparts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const today=['year','month','day'].map(k=>dparts.find(p=>p.type===k).value).join('-');
  if(D.date&&D.date!==today)return el('div',{class:'banner'},'Daily edition is delayed. Showing '+D.date+' until today’s verified edition is available.');
  if(D.status==='initializing')return el('div',{class:'banner'},'First data collection is pending. No demonstration or fabricated predictions are shown.');
@@ -136,6 +139,7 @@ function bar(p,actual=false){return el('div',{class:'bartrack'},el('div',{class:
 function performance(){
  const p=D.performance;
  add(heading('Performance','Verify real out-of-sample results. Every frozen forecast remains accountable.'),el('div',{class:'metrics'},metric('Settled matches',int(p.events_settled),'Final results, not wins'),metric('Match-result accuracy',fmt(p.result_accuracy),int(p.result_count)+' evaluated results'),metric('Match-result Brier',p.result_brier==null?'—':p.result_brier.toFixed(3),'Lower is better'),metric('Parlays won',int(p.parlays_won)+' / '+int(p.parlays_settled),'Actual settled tickets')));
+ const qbasket=p.quoted_market_performance?.['basketball:result'];if(qbasket?.n>=20&&qbasket.model_brier>qbasket.market_brier)add(el('div',{class:'banner'},'Basketball winner model has worse Brier loss than retained bookmaker prices on '+qbasket.n+' matched results. Prices may be captured later than forecasts; this is not a same-time comparison. No proven betting advantage.'));
  if(p.daily_accuracy)add(section('Daily published wins and losses'),el('div',{class:'card coverage-list'},Object.entries(p.daily_accuracy).slice(0,30).map(([d,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},d),el('span',{class:'label'},int(v.settled)+' final scores')),el('div',{},el('strong',{},v.display_won+' / '+v.display_count+' displayed picks won'),el('span',{class:'label'},v.result_won+' / '+v.result_count+' outright results correct'))))));
  const cal=el('div',{class:'card'},el('h2',{},'Calibration'),el('p',{class:'note'},'Green = average model confidence; blue = observed success. Small bins are noisy; multiple markets from a match are correlated.'));
  if(p.buckets.length)cal.append(el('div',{class:'calibration'},p.buckets.map(b=>el('div',{class:'calrow'},el('small',{},b.range),bar(b.predicted),el('small',{},fmt(b.predicted)),bar(b.observed,true),el('small',{},fmt(b.observed))))));
@@ -170,7 +174,7 @@ function performance(){
  if(extra.sources)add(section('Additional historical sports'),el('div',{class:'card coverage-list'},Object.entries(extra.sources).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.toUpperCase()+' · '+v.source),el('span',{class:'label'},int(v.matches)+' valid scores · '+(v.first_date||'pending')+' – '+(v.last_date||'pending')+' · '+v.license)),badge(v.matches?'Imported':'Awaiting data',v.matches?'':'warn')))),el('p',{class:'note'},extra.retrosheet_notice||''));
  if(xr.leagues)add(section('Multi-sport chronological test'),el('p',{class:'note'},xr.scope),el('div',{class:'card coverage-list'},Object.entries(xr.leagues).map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k.toUpperCase()+' · '+v.test_season),el('span',{class:'label'},int(v.result.n)+' results · '+int(v.market_count)+' market evaluations · '+v.candidate)),el('div',{},el('strong',{},fmt(v.result.hit)+' vs '+fmt(v.result.base_hit)),el('span',{class:'label'},'Brier '+v.result.brier.toFixed(3)+' vs '+v.result.base_brier.toFixed(3)))))),el('a',{class:'source-link',href:'data/multisport-research.json',target:'_blank',rel:'noopener noreferrer'},'Full multi-sport results and market metrics'));
  add(section('Frozen rolling-archive replay'),el('div',{class:'card'},el('p',{class:'note'},'A separate offline replay covers football, basketball and hockey using historical scores only. Match predictions and calibrated market outcomes are not guarantees; bet-builder hit rates remain substantially lower than individual market confidence.'),el('a',{class:'source-link',href:'data/rolling-replay.json',target:'_blank',rel:'noopener noreferrer'},'Inspect frozen replay: market, result and ticket metrics')));
- const fb=Object.entries(D.feedback_calibration||{});if(fb.length)add(el('div',{class:'card coverage-list'},el('h3',{},'Feedback from locked forecasts'),fb.map(([sport,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},SPORT[sport]||sport),el('span',{class:'label'},v.samples+' settled matches · '+v.holdout+' holdout')),badge(v.improved?'Feedback candidate · research only':'Baseline retained','warn')))));
+ const fb=Object.entries(D.feedback_calibration||{});if(fb.length)add(el('div',{class:'card coverage-list'},el('h3',{},'Feedback from locked forecasts · diagnostic only'),fb.map(([sport,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},SPORT[sport]||sport),el('span',{class:'label'},v.samples+' settled matches · '+v.holdout+' holdout')),badge(v.improved?'Feedback candidate · research only':'Baseline retained','warn')))));
  const portfolio=Object.entries(p.daily_portfolio||{});
  if(portfolio.length)add(section('Daily ticket-series performance'),el('div',{class:'card coverage-list'},portfolio.map(([k,v])=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},k),el('span',{class:'label'},v.days_pending+' days pending · '+v.tickets_settled+' known results')),el('strong',{},v.days_any_win+' / '+v.days_complete+' complete days with a win')))));
  const ticketRows=Object.entries(p.ticket_breakdown||{});
@@ -183,15 +187,16 @@ function performance(){
 }
 function sources(){
  add(heading('Data & models','Source coverage, evidence provenance and the autonomous learning process.'),warning()||el('span',{}));
- add(el('div',{class:'twocol'},el('div',{class:'card'},el('h2',{},'Prediction engine'),el('p',{class:'note'},'Football: goal-distribution model with recent performance, opponent scoring/defending, venue and available H2H. Other sports: league-aware margin and total distributions.'),el('p',{class:'note'},'Daily walk-forward validation selects among five model settings using earlier data only, with a six-hour purge and a separate chronological holdout. League-specific feedback adjusts uncertainty only after sufficient locked results. Improvement is measured, not guaranteed.'),el('p',{class:'note'},'The optional language-model summary never invents or changes probability estimates. '+(D.ai?.note||''))),el('div',{class:'card'},el('h2',{},'Source policy'),el('p',{class:'note'},'Expanded ESPN public scoreboards, OpenLigaDB, openfootball and NBA/NHL schedule fallback feeds; team records derived from completed matches, provider-reported odds when returned, and relevant ESPN news headlines. The ESPN interface is unofficial and has no assured availability. OpenLigaDB data is attributed in the footer and available under ODbL 1.0.'),el('p',{class:'note'},'Historical display supplements: OpenFootball England and European archives, ESPN team-season schedules and NHL club-season schedules. Flashscore is a manual cross-check, not an automated feed. Supplemental results do not alter issued probabilities.'),el('p',{class:'note'},'Injuries or suspension-related headlines trigger a candidate exclusion. Unverified news is not converted into fake numerical adjustments.'),el('p',{class:'note'},'Expanded markets use separate historical match-summary statistics for corners, shots, cards, fouls, offsides, half-time and player starts when available. They are experimental, excluded from tickets and never inferred from full-time goals. Projected lines are model lines, not sportsbook quotes.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai/actions',target:'_blank',rel:'noopener noreferrer'},'Inspect scheduled pipeline runs'))));
+ add(el('div',{class:'twocol'},el('div',{class:'card'},el('h2',{},'Prediction engine'),el('p',{class:'note'},'Football: goal-distribution model with recent performance, opponent scoring/defending, venue and available H2H. Other sports: league-aware margin and total distributions.'),el('p',{class:'note'},'Daily walk-forward validation selects among five model settings using earlier data only, with a six-hour purge and a separate chronological holdout. Model selection and bounded calibration use independent chronological evidence. Locked-forecast feedback is diagnostic only; candidates are not automatically promoted from those results. Improvement is measured, not guaranteed.'),el('p',{class:'note'},'The optional language-model summary never invents or changes probability estimates. '+(D.ai?.note||''))),el('div',{class:'card'},el('h2',{},'Source policy'),el('p',{class:'note'},'Expanded ESPN public scoreboards, OpenLigaDB, openfootball and NBA/NHL schedule fallback feeds; team records derived from completed matches, provider-reported odds when returned, and relevant ESPN news headlines. The ESPN interface is unofficial and has no assured availability. OpenLigaDB data is attributed in the footer and available under ODbL 1.0.'),el('p',{class:'note'},'Historical display supplements: OpenFootball England and European archives, ESPN team-season schedules and NHL club-season schedules. Flashscore is a manual cross-check, not an automated feed. Supplemental results do not alter issued probabilities.'),el('p',{class:'note'},'Injuries or suspension-related headlines trigger a candidate exclusion. Unverified news is not converted into fake numerical adjustments.'),el('p',{class:'note'},'Expanded markets use separate historical match-summary statistics for corners, shots, cards, fouls, offsides, half-time and player starts when available. They are experimental and never inferred from full-time goals. Only the dedicated research corner-combo ticket uses screened corner data. Projected lines are model lines, not sportsbook quotes.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai/actions',target:'_blank',rel:'noopener noreferrer'},'Inspect scheduled pipeline runs'))));
  const explorer=[...(D.matches||[]),...(D.unavailable||[])],formComplete=explorer.filter(m=>{const h=m.display_history||m.context||{};return (h.home_form||[]).length>=5&&(h.away_form||[]).length>=5}).length,h2hComplete=explorer.filter(m=>(m.display_history||m.context||{}).h2h?.length>0).length;
  add(section('Historical display coverage'),el('div',{class:'card'},el('p',{class:'note'},int(formComplete)+' / '+int(explorer.length)+' fixtures have five recent scores for both teams · '+int(h2hComplete)+' fixtures have at least one verified H2H · '+int(explorer.filter(m=>m.display_history?.h2h_status==='first_meeting').length)+' confirmed first meetings.'),el('p',{class:'note'},int(D.team_history?.rows)+' distinct supplemental team-schedule results cached · '+int(D.team_history?.successful)+' successful requests and '+int(D.team_history?.failed)+' failed requests this run. Empty H2H is not proof teams never played.'),el('p',{class:'note'},int(D.deep_history?.shards)+' England season archives cached. The pipeline prioritizes gaps automatically.')));
  add(el('div',{class:'card'},el('h3',{},'History-aware ticket policy replay'),el('p',{class:'note'},'Championship chronological holdout: previous policy 120/216 wins (55.6%); history-completeness review 108/196 wins (55.1%). Stronger data coverage, no demonstrated accuracy gain. Historical H2H is not a probability boost.'),el('a',{class:'source-link',href:'data/history-review-replay.json',target:'_blank',rel:'noopener noreferrer'},'Inspect historical replay and archive hashes')));
- const ex=D.expanded_status||{};add(el('div',{class:'card'},el('h3',{},'Expanded market coverage'),el('p',{class:'note'},int(ex.fixtures_with_score_markets)+' fixtures with additional goal outcomes · '+int(ex.fixtures_with_stat_markets)+' with detailed-stat forecasts · '+int(ex.fixtures_with_player_markets)+' with starter-dependent player markets. '+int(ex.stat_records)+' cached completed-match stat records.'),el('p',{class:'note'},'Chronological research replay: '+Object.keys(ex.replay||{}).length+' market groups evaluated. Not yet qualified for parlays. Locked supplemental outcomes settled: '+int(Object.values(ex.observed||{}).reduce((n,v)=>n+v.n,0))+'.'),el('a',{class:'source-link',href:'data/expanded-score-replay.json',target:'_blank',rel:'noopener noreferrer'},'Score-derived market holdout results'),Object.keys(ex.replay||{}).length?el('details',{},el('summary',{},'View historical market evaluation'),Object.entries(ex.replay).map(([k,v])=>el('div',{class:'coverage-row'},el('span',{},k),el('span',{},int(v.n)+' samples · '+fmt(v.accuracy)+' accuracy · Brier '+v.brier.toFixed(3))))):null));
+ const ex=D.expanded_status||{};add(el('div',{class:'card'},el('h3',{},'Expanded market coverage'),el('p',{class:'note'},int(ex.fixtures_with_score_markets)+' fixtures with additional goal outcomes · '+int(ex.fixtures_with_stat_markets)+' with detailed-stat forecasts · '+int(ex.fixtures_with_player_markets)+' with starter-dependent player markets. '+int(ex.stat_records)+' cached completed-match stat records.'),el('p',{class:'note'},'Chronological research replay: '+Object.keys(ex.replay||{}).length+' market groups evaluated. Only the experimental corner ticket uses independently screened corner combinations. Locked supplemental outcomes settled: '+int(Object.values(ex.observed||{}).reduce((n,v)=>n+v.n,0))+'.'),el('a',{class:'source-link',href:'data/expanded-score-replay.json',target:'_blank',rel:'noopener noreferrer'},'Score-derived market holdout results'),Object.keys(ex.replay||{}).length?el('details',{},el('summary',{},'View historical market evaluation'),Object.entries(ex.replay).map(([k,v])=>el('div',{class:'coverage-row'},el('span',{},k),el('span',{},int(v.n)+' samples · '+fmt(v.accuracy)+' accuracy · Brier '+v.brier.toFixed(3))))):null));
  add(section('League coverage'),el('p',{class:'footnote'},int(D.historical_results)+' unique results · '+int(D.data_integrity?.duplicate_results)+' duplicates removed · '+int(D.data_integrity?.conflicting_results)+' conflicting groups excluded.'));
  if(D.coverage.length)add(el('div',{class:'card coverage-list'},D.coverage.map(c=>el('div',{class:'coverage-row'},el('div',{},el('strong',{},ICON[c.sport]+' '+c.name),el('span',{class:'label'},int(c.events)+' parsed in this run'+(c.last_error?' · '+c.last_error:''))),badge(c.today_ok?'Reporting':'Unavailable',c.today_ok?'':'warn')))));
  else add(empty('Source coverage pending','The first successful pipeline run will display actual provider responses.'));
  add(section('Free-tier data integration'),el('div',{class:'card'},el('h3',{},'Optional bookmaker quotes'),el('p',{class:'note'},'The Odds API: '+(D.free_odds?.status||'not configured')+' · '+int(D.free_odds?.matched)+' additional moneylines and '+int(D.free_odds?.additional_market_quotes)+' BTTS/total quotes this run. Free plan only; capped at 350 local credits per month. No same-match combination prices are supplied.')));
+ add(section('Public launch readiness'),el('div',{class:'card'},el('h3',{},'Noncommercial research preview'),el('p',{class:'note'},'No guaranteed win rate or betting advantage. Public provider interfaces can fail and their redistribution rights must be confirmed before commercial operation. GitHub Pages has commercial-hosting restrictions. This site stores notification read status locally and makes public score requests directly to providers.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai/blob/main/docs/public-readiness.md',target:'_blank',rel:'noopener noreferrer'},'Audit findings and launch checklist')));
  add(section('Schedule'),el('div',{class:'card'},el('h3',{},'Independent automation'),el('p',{class:'note'},'Runs at 00:07, 00:37, and hourly thereafter through GitHub Actions, Europe/Brussels time. Hourly checks increase the opportunities to observe official provider-reported starting elevens. The first run targets publication by 00:30; runner delays or source failures can delay it. Evening runs also archive early next-day fixtures before kickoff. No ChatGPT session is needed. Issued forecasts remain unchanged; newly verified fixtures and new pre-kickoff forecasts can be added during the day. Live score observations refresh independently in your browser about every minute while this page is visible; confirmed final results are archived by scheduled runs.'),el('a',{class:'source-link',href:'https://github.com/goldenson001/matchmetric-ai',target:'_blank',rel:'noopener noreferrer'},'Source repository')));
 }
 function outcome(m,o){return el('div',{class:'outcome'},el('span',{},o.label+(m.actual===o.id?' ✓':'')),el('span',{},fmt(o.p)),bar(o.p))}
@@ -360,13 +365,41 @@ async function archive(){
   select.addEventListener('change',getDay);filter.addEventListener('change',show);query.addEventListener('input',show);await getDay();
  }catch(e){if(token===archiveToken)root.replaceChildren(empty('Archive not yet available','Wait for the next successful pipeline run.'))}
 }
+const alertRoutes=new Set(['matches','parlays','builders','combinations','corners','archive']);
+function notices(){
+ return [...(D?.notifications||[]),...liveNotices.values()].filter(e=>e&&typeof e.id==='string'&&typeof e.observed_at==='string').sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,200);
+}
+function alertCount(){
+ const count=notices().filter(e=>!seenNotices.has(e.id)).length,btn=$('alert-button');
+ btn.textContent=count?'🔔 '+Math.min(count,99)+(count>99?'+':''):'🔔';
+ btn.setAttribute('aria-label',count+' unread notifications');btn.title='Notifications';
+}
+function markRead(){
+ for(const e of notices())seenNotices.add(e.id);
+ try{localStorage.setItem('matchmetric-read-alerts',JSON.stringify([...seenNotices].slice(-400)))}catch{}
+ alertCount();if(location.hash==='#alerts')render();
+}
+function alerts(){
+ const entries=notices();
+ add(heading('Notifications','Published forecasts, recorded settlements, and provisional score changes while this page is open.'),warning()||el('span',{}));
+ add(el('div',{class:'card inline'},el('div',{},el('strong',{},entries.filter(e=>!seenNotices.has(e.id)).length+' unread updates'),el('p',{class:'small'},'Read status stays on this browser. No account or personal contact information is collected.')),el('button',{class:'btn',type:'button',on:{click:markRead}},'Mark all read')));
+ add(el('div',{class:'card coverage-list'},entries.length?entries.map(e=>el('div',{class:'coverage-row alert-row'},el('div',{},el('strong',{},e.title),el('p',{class:'small'},e.detail),el('small',{},date(e.observed_at)+' · '+clock(e.observed_at)+' Brussels')),el('div',{},badge(e.kind==='live_score'?'Provisional':e.kind==='match_final'?'Recorded score':seenNotices.has(e.id)?'Read':'New',e.kind==='live_score'?'warn':''),alertRoutes.has(e.route)?el('a',{class:'source-link',href:'#'+e.route},'View'):null))):empty('No notifications yet','Updates appear after the next verified publication or observed score change.')));
+ add(el('p',{class:'footnote'},'Not live betting signals. Score observations can be delayed or corrected. Official result and ticket records follow the scheduled pipeline. Telegram delivery is optional and is activated by the site owner.'));
+}
+function recordLiveNotice(row,old,next){
+ if(!old||!next||!['live','final'].includes(next.state)||!Number.isInteger(next.home)||!Number.isInteger(next.away))return;
+ if(old.state===next.state&&old.home===next.home&&old.away===next.away)return;
+ const key='live:'+MatchLive.key(row)+':'+next.state+':'+next.home+':'+next.away+':'+next.observed_at;
+ liveNotices.set(key,{id:key,kind:'live_score',observed_at:next.observed_at,title:row.home+' '+next.home+' – '+next.away+' '+row.away,detail:next.state==='final'?'Provider reports final; awaiting archive verification.':'Provider score change; provisional.',route:'matches'});
+ while(liveNotices.size>40)liveNotices.delete(liveNotices.keys().next().value);
+}
 function render(){
  if(!D)return;
  let tab=location.hash.slice(1)||'overview';
- if(!['overview','matches','parlays','builders','combinations','corners','archive','performance','sources'].includes(tab))tab='overview';
+ if(!['overview','matches','parlays','builders','combinations','corners','archive','performance','sources','alerts'].includes(tab))tab='overview';
  document.querySelectorAll('nav a').forEach(a=>{a.classList.toggle('active',a.dataset.tab===tab);if(a.dataset.tab===tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
  main.replaceChildren();
- ({overview,matches,parlays,builders,combinations,corners,archive,performance,sources})[tab]();
+ ({overview,matches,parlays,builders,combinations,corners,archive,performance,sources,alerts})[tab]();
 }
 function updateVisibleScores(changed){
  if(!D||!changed.size)return;
@@ -395,27 +428,30 @@ async function pollLive(){
       const matches=events.map(e=>g.type==='espn'?MatchLive.matchEspn(row,e,now):MatchLive.matchLiga(row,e,now)).filter(Boolean);
       if(matches.length!==1)continue;
       const k=MatchLive.key(row),old=liveScores.get(k),next=MatchLive.merge(old,matches[0]);
-      if(next!==old){liveScores.set(k,next);changed.add(k)}
+      if(next!==old){recordLiveNotice(row,old||row.live_status,next);liveScores.set(k,next);changed.add(k)}
      }
     }catch{/* Retain last observed score, never invent a result. */}
    }));
   }
- }finally{liveBusy=false;updateVisibleScores(changed)}
+ }finally{liveBusy=false;updateVisibleScores(changed);alertCount();if(changed.size&&location.hash==='#alerts')render()}
 }
 async function load(auto=false){
  if(snapshotBusy)return;snapshotBusy=true;$('refresh').disabled=true;
  try{
-  const res=await fetch('data/dashboard.json?ts='+Date.now(),{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);
-  const x=await res.json();if(x.schema!==1)throw Error('Unsupported snapshot');
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
+  let x;try{const res=await fetch('data/dashboard.json',{cache:'no-cache',signal:controller.signal,credentials:'omit'});if(!res.ok)throw Error('HTTP '+res.status);x=await res.json()}finally{clearTimeout(timeout)}
+  if(!x||x.schema!==1||!Array.isArray(x.matches)||!Array.isArray(x.unavailable)||!Array.isArray(x.coverage)||!Array.isArray(x.history_parlays)||!Number.isFinite(Date.parse(x.generated_at)))throw Error('Unsupported snapshot');
+  if(D&&Date.parse(x.generated_at)<Date.parse(D.generated_at))throw Error('Older snapshot');
+  const recovered=snapshotFailed;snapshotFailed=false;
   const same=D&&D.generated_at===x.generated_at&&D.date===x.date;
-  if(D&&D.date!==x.date)liveScores.clear();
-  D=x;const stale=(Date.now()-Date.parse(x.generated_at))/3600000>8;const readiness=stale?'Stale snapshot':x.status==='ready'?'Source reporting':x.status==='partial'?'Partial coverage':x.status==='initializing'?'Awaiting data':'Source unavailable';
+  if(D&&D.date!==x.date){liveScores.clear();liveNotices.clear();}
+  D=x;alertCount();const stale=(Date.now()-Date.parse(x.generated_at))/3600000>8;const readiness=stale?'Stale snapshot':x.status==='ready'?'Source reporting':x.status==='partial'?'Partial coverage':x.status==='initializing'?'Awaiting data':'Source unavailable';
   $('status').className='statuspill '+(!stale&&x.status==='ready'?'ready':stale||x.status==='source_unavailable'?'unavailable':'');
-  $('status').replaceChildren(el('i',{}),readiness);if(!auto||!same){if(auto&&location.hash==='#matches'&&$('results'))renderResults();else render()}
- }catch(e){if(!D){main.replaceChildren(empty('Snapshot unavailable','The first deployment may still be running. Use refresh to check again.'));$('status').replaceChildren(el('i',{}),'Unavailable');}else if(!auto)main.prepend(el('div',{class:'banner'},'Refresh failed. Showing previously loaded data.'))}
+  $('status').replaceChildren(el('i',{}),readiness);if(!auto||!same||recovered){if(auto&&!recovered&&location.hash==='#matches'&&$('results'))renderResults();else render()}
+ }catch(e){const already=snapshotFailed;snapshotFailed=true;$('status').className='statuspill unavailable';$('status').replaceChildren(el('i',{}),D?'Refresh failed':'Unavailable');if(!D){main.replaceChildren(empty('Snapshot unavailable','The first deployment may still be running. Use refresh to check again.'));}else if(!already||!auto)render()}
  finally{snapshotBusy=false;$('refresh').disabled=false;pollLive()}
 }
-$('refresh').addEventListener('click',()=>load(false));$('close').addEventListener('click',()=>dialog.close());
+$('alert-button').addEventListener('click',()=>{location.hash='#alerts'});$('refresh').addEventListener('click',()=>load(false));$('close').addEventListener('click',()=>dialog.close());
 dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
 window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){load(true);pollLive()}});

@@ -6,7 +6,7 @@ Independent, zero-key sports forecasting application. It runs on Python and GitH
 - Website: https://goldenson001.github.io/matchmetric-ai/
 - Automation: https://github.com/goldenson001/matchmetric-ai/actions
 - Source: this repository. It is public to use GitHub Free Pages; do not commit secrets or personal data.
-- The autonomous workflow runs at 00:12, 06:17, 12:17 and 18:17 Europe/Brussels local time (midnight run targets 00:30 publication); scheduled runner delays are possible. Manually run **Actions → Autonomous sports forecasting → Run workflow** to refresh, if needed.
+- The autonomous workflow runs at 00:07, 00:37 and hourly at :17 Europe/Brussels local time (midnight run targets 00:30 publication); scheduled runner delays are possible. Manually run **Actions → Autonomous sports forecasting → Run workflow** to refresh, if needed.
 - The first run fetches current fixtures and backfills a bounded number of single-day history requests for active leagues. Older successful dates are cached; current dates are refreshed on subsequent runs. Full-season open and league schedule sources supplement history where available. Completed-results training history is rolling; all published match forecasts, all standard parlays and all builder tickets are retained in date-sharded compressed archives. Legacy state is preserved as the migration seed; the day archive overrides its result updates. Daily dashboard snapshots and a browsable archive index are generated automatically.
 
 ## Data and coverage
@@ -93,3 +93,14 @@ the existing automated ticket policy. The Data & models page displays actual
 coverage, a chronological statistical research replay, and the published
 score-market replay (512 Championship 2025/26 forecasts). No claim of
 calibration, profit, or coverage of every player/league.
+
+
+### Public readiness and notifications (2027-01-01)
+
+See [public launch audit and setup](docs/public-readiness.md). The notifications
+page shows newly published forecast editions, ticket publication and recorded
+ticket status changes, verified final scores, and provisional score changes
+seen by the open browser. Read state is stored only locally. No OS/background
+push or live in-play betting model is supplied. Optional Telegram posting is
+disabled unless configured with GitHub Actions secrets and an enable variable.
+The independent deploy must succeed before a neutral digest is sent.

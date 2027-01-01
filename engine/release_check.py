@@ -15,7 +15,7 @@ def extra_frozen(row):
 def extra_preserved(old,new):
     a,b=extra_frozen(old),extra_frozen(new)
     return all(k in b and v==b[k] for k,v in a.items())
-def errors(ledger,tickets,dashboard,previous=None):
+def errors(ledger,tickets,dashboard,previous=None,stat_cache=None):
     failures=[]
     def require(ok,label):
         if not ok:failures.append(label)
@@ -38,6 +38,12 @@ def errors(ledger,tickets,dashboard,previous=None):
                 require(bool(p) and len({o['id'] for o in m['outcomes']})==len(p) and all(type(v) in (float,int) and math.isfinite(v) and 0<=v<=1 for v in p) and abs(sum(p)-1)<.0001,key+': invalid supplemental distribution '+m['id'])
                 require(m.get('actual') is None or m['actual'] in {o['id'] for o in m['outcomes']},key+': invalid supplemental settlement')
                 if r.get('settled') and m['id'] in expanded.SCORE:require(m.get('actual')==expanded.actual(m,r,None),key+': supplemental score settlement mismatch')
+            if stat_cache is not None and r.get('settled'):
+                detail=(stat_cache.get(expanded.id_of(r)) or {}).get('data')
+                if detail and (detail.get('start')!=r['start'] or str(r.get('home_id'))!=detail.get('home_id') or str(r.get('away_id'))!=detail.get('away_id')):detail=None
+                for m in extra:
+                    if m.get('stat_kind') or m.get('player_kind'):
+                        require(m.get('actual')==expanded.actual(m,r,detail),key+': statistical settlement mismatch '+m['id'])
             b=r.get('builder')
             if b:
                 require(moment(b['forecast_at'])<moment(r['start']),key+': late builder')
@@ -70,6 +76,12 @@ def errors(ledger,tickets,dashboard,previous=None):
                     require(all(q and q.get('provider') in ticket_policy.verified_quotes(l,t['generated_at']) for q,l in zip(quote,t['legs'])),key+': invalid adaptive quote')
                     if all(quote):
                         require(len({q['provider'] for q in quote})==1 and abs(t['quoted_combined_decimal']-round(math.prod(q['decimal'] for q in quote),3))<1e-8,key+': adaptive price mismatch')
+            if t.get('kind')==corner_tickets.KIND:
+                seen=set()
+                for l in t['legs']:
+                    ps=ticket_policy.participants(l)
+                    require(not seen&ps,key+': repeated corner participant');seen.update(ps)
+                    require(l['p']>=corner_tickets.MIN_P and l.get('qualification',{}).get('n',0)>=20,key+': missing corner qualification')
             leg_results=[];void=False
             for l in t['legs']:
                 r=ledger[l['event_key']];require(moment(t['generated_at'])<moment(r['start']),key+': late ticket')
@@ -101,6 +113,14 @@ def errors(ledger,tickets,dashboard,previous=None):
         for r in rows:
             if r['key'] in before:require(probabilities(r)==before[r['key']] and extra_preserved(old_rows[r['key']],r),r['key']+': original forecast changed')
             else:require(moment(r['forecast_at'])<moment(r['start']),r['key']+': late addition after kickoff')
+    for name in ('parlays','builder_parlays','btts_win_parlays','corner_parlays'):
+        for t in dashboard.get(name,[]):
+            if t.get('legs'):require(any(t==v for v in tickets.values()),name+': visible ticket not identical to ledger')
+    alerts=dashboard.get('notifications',[])
+    try:
+        require(len(alerts)<=180 and len({e['id'] for e in alerts})==len(alerts),'invalid notification count or duplicate ID')
+        require(all(moment(e['observed_at'])<=moment(dashboard['generated_at']) for e in alerts),'future notification')
+    except (TypeError,KeyError,ValueError):failures.append('malformed notification')
     return failures
 
 def main():
@@ -108,7 +128,9 @@ def main():
     dashboard=json.loads((public/'dashboard.json').read_text());previous=None
     try:previous=json.loads(subprocess.check_output(['git','show','HEAD:site/data/dashboard.json'],cwd=root,stderr=subprocess.DEVNULL))
     except (subprocess.CalledProcessError,FileNotFoundError,ValueError):pass
-    problems=errors(ledger,tickets,dashboard,previous)
+    from .archive import read
+    stat_cache=read(state/"expanded-stat-cache.json.gz",{})
+    problems=errors(ledger,tickets,dashboard,previous,stat_cache)
     # Compare immutable forecast probabilities of every previous archive shard, not merely current day.
     try:
         paths=subprocess.check_output(['git','ls-tree','-r','--name-only','HEAD','state/archive'],cwd=root,stderr=subprocess.DEVNULL).decode().splitlines()
@@ -120,6 +142,19 @@ def main():
             if key not in ledger or (probabilities(row)!=probabilities(ledger[key]) or not extra_preserved(row,ledger[key])):problems.append(key+': archived forecast removed or changed')
         for key,t in old['parlays'].items():
             if key not in tickets or t['legs']!=tickets[key]['legs']:problems.append(key+': archived ticket removed or changed')
+    try:
+        index=json.loads((public/'archive/index.json').read_text())
+        public_matches={};public_tickets=[]
+        for entry in index['days']:
+            shard=read(public/'archive'/(entry['date']+'.json.gz'),{})
+            if shard.get('date')!=entry['date'] or len(shard.get('matches',[]))!=entry['matches'] or len(shard.get('parlays',[]))!=entry['parlays']:problems.append('public archive index mismatch '+entry['date'])
+            for row in shard['matches']:
+                if row['key'] in public_matches:problems.append('duplicate public archive forecast '+row['key'])
+                public_matches[row['key']]=row
+            public_tickets.extend(shard['parlays'])
+        if public_matches!=ledger:problems.append('public forecast archive differs from ledger')
+        if sorted(json.dumps(t,sort_keys=True) for t in public_tickets)!=sorted(json.dumps(t,sort_keys=True) for t in tickets.values()):problems.append('public ticket archive differs from ledger')
+    except (KeyError,ValueError,TypeError,OSError) as exc:problems.append('public archive verification failed: '+type(exc).__name__)
     print('Release check:',len(ledger),'forecasts;',len(tickets),'tickets;',len(problems),'integrity failures')
     if problems:raise SystemExit('\n'.join(problems[:30]))
 if __name__=='__main__':main()

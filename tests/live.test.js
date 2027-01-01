@@ -24,3 +24,5 @@ const markets=[{id:'total_2.5',line:2.5,outcomes:[{id:'yes',p:.61},{id:'no',p:.3
 require('assert').equal(fav.favorite(markets,{reference:2.5}).market.id,'total_2.5');
 require('assert').equal(fav.favorite([{id:'ext_combo',outcomes:[{id:'no',p:.9},{id:'yes',p:.1}]}],{affirmative:true}).outcome.id,'yes');
 require('assert').equal(fav.favorite([{id:'correct_score',outcomes:[{id:'other',p:.35},{id:'1-0',p:.16}]}],{exclude:['other']}).outcome.id,'1-0');
+assert.strictEqual(L.matchEspn({},null,Date.now()),null);
+assert.strictEqual(L.matchLiga({},null,Date.now()),null);
