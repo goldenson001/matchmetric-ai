@@ -42,12 +42,12 @@ def refresh_evidence(row,report,now):
     if row.get("settled") or row.get("inactive") or moment(now)>=moment(row["start"]):return
     def merge(old,new):
         return {**{k:v for k,v in old.items() if k not in ("historical_confidence_bins","historical_source","historical_bin_sources")},**{k:new[k] for k in ("historical_confidence_bins","historical_source","historical_bin_sources") if k in new}}
-    if row.get("model")==report.get("model") and row.get("calibration_power",1.0)==1.0:
+    if row.get("model")==report.get("model") and row.get("calibration_power",1.0)==report.get("calibration_power",1.0):
         base=row.get("validation",{})
         extra=report.get("markets",{})
         row["eligibility_validation"]={**base,"markets":{k:merge(base.get("markets",{}).get(k,{}),extra.get(k,{})) for k in set(base.get("markets",{}))|set(extra)},"assessed_at":now}
     b=row.get("builder")
-    if not b or b.get("model")!=report.get("model") or b.get("calibration_power",1.0)!=1.0:return
+    if not b or b.get("model")!=report.get("model") or b.get("calibration_power",1.0)!=report.get("calibration_power",1.0):return
     for c in b["combinations"]:
         extra=report.get("builder_markets",{}).get(c["id"],{})
         c["eligibility_validation"]=merge(c.get("validation",{}),extra)
@@ -74,8 +74,8 @@ def build_forecast(context,power,report,generated,model_name,version):
     for key,p in probabilities(context,power).items():
         evidence=report.get("builder_markets",{}).get(key,{})
         data.append({"id":key,"components":TEMPLATES[key],"p":round(p,6),
-                     "fair_decimal":round(1/p,3) if p>0 else None,"validation":evidence,"qualification":qualify(evidence,"yes",round(p,6)) if power==1.0 else None})
-    return {"forecast_at":generated,"model":model_name,"model_version":version,"calibration_power":power,
+                     "fair_decimal":round(1/p,3) if p>0 else None,"validation":evidence,"qualification":qualify(evidence,"yes",round(p,6)) if power==report.get("calibration_power",1.0) else None})
+    return {"forecast_at":generated,"validation_protocol":report.get("validation_protocol"),"model":model_name,"model_version":version,"calibration_power":power,
             "context":{k:context[k] for k in ("home_mu","away_mu","home_matches","away_matches")},
             "combinations":data}
 
@@ -88,13 +88,14 @@ def candidates(rows,active_keys,now):
     options=[]
     for r in rows:
         b=r.get("builder")
-        if not b or b.get("calibration_power",1.0)!=1.0 or r["key"] not in active_keys or r.get("settled") or r.get("inactive") or r.get("news_flag"):continue
+        if not b or r["key"] not in active_keys or r.get("settled") or r.get("inactive") or r.get("news_flag"):continue
         if moment(now)>=moment(r["start"]) or moment(b["forecast_at"])>=moment(r["start"]):continue
         if min(b["context"]["home_matches"],b["context"]["away_matches"])<7:continue
         for c in b["combinations"]:
             evidence=c.get("eligibility_validation",c["validation"])
             if c["id"]=="result:draw+total_1.5:yes":continue
             gate=qualify(evidence,"yes",c["p"])
+            if b.get("calibration_power",1.0)!=1.0 and not c.get("qualification"):continue
             if not gate:continue
             options.append({"event_key":r["key"],"home":r["home"],"away":r["away"],"sport":r["sport"],
                 "league":r["league_name"],"start":r["start"],"market":"Same-match combination","market_id":"builder",

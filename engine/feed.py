@@ -159,7 +159,7 @@ def forecast_window(e,today,now):
     return e["status"]=="scheduled" and start>local and (start.date()==today or
         (local.hour>=18 and start.date()==today+dt.timedelta(days=1) and start.hour<6))
 
-def gather(history, today, queried=None, quick=False):
+def gather(history, today, queried=None, quick=False, history_budget=None):
     """Single-day scoreboard calls; cached older dates and bounded catch-up.
     Separate current slate retrieval from historical collection: historical date ranges
     are not universally supported. No bypass of access restrictions.
@@ -216,7 +216,7 @@ def gather(history, today, queried=None, quick=False):
 
     # Use most recent missing days first for today's leagues. Cache older successfully
     # queried days; avoid high-volume multi-day requests and do not retry access denials.
-    budget=40 if quick else 210
+    budget=(40 if quick else 210) if history_budget is None else history_budget
     jobs=[]
     active_leagues=[l for l in LEAGUES if l[2] in active and l[2] not in blocked]
     rest=[l for l in LEAGUES if l[2] not in active and l[2] not in blocked]

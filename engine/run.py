@@ -73,17 +73,22 @@ def settle(ledger,history):
         builder.settle_forecast(row,h,a)
 def performance(ledger,parlays):
     out={"events_settled":0,"markets_settled":0,"correct_top":0,"brier":None,"accuracy":None,"buckets":[],"sports":{},"parlays_settled":0,"parlays_won":0}
-    loss=[]; bins=defaultdict(list); sports=defaultdict(lambda:{"n":0,"correct":0});results=[];market_stats=defaultdict(list)
+    loss=[]; bins=defaultdict(list); daily=defaultdict(lambda:{"settled":0,"result_won":0,"result_count":0,"display_won":0,"display_count":0}); sports=defaultdict(lambda:{"n":0,"correct":0});results=[];market_stats=defaultdict(list)
     for row in ledger.values():
         if not row.get("settled"):continue
         out["events_settled"]+=1
+        d=daily[local_day(row)];d["settled"]+=1
+        picks=[(o["p"],m,o) for m in row["markets"] if m["id"] in {"result","btts","total_2.5","dc_1X","dc_X2","dc_12"} for o in m["outcomes"] if not m["id"].startswith("dc_") or o["id"]=="yes"]
+        if picks:
+            _,m,o=max(picks,key=lambda x:x[0]);y=m.get("actual")
+            if y is not None:d["display_count"]+=1;d["display_won"]+=int(o["id"]==y)
         for m in row["markets"]:
             if m.get("actual") is None:continue
             y=m["actual"]; top=max(m["outcomes"],key=lambda x:x["p"])
             ok=int(top["id"]==y);out["markets_settled"]+=1;out["correct_top"]+=ok
             v=brier(m,y)
             if v is not None:loss.append(v);market_stats[row["sport"]+":"+m["id"]].append((v,ok))
-            if m["id"]=="result" and v is not None:results.append((v,ok))
+            if m["id"]=="result" and v is not None:results.append((v,ok));d["result_count"]+=1;d["result_won"]+=ok
             bucket=min(9,int(top["p"]*10));bins[bucket].append((top["p"],ok))
             sports[row["sport"]]["n"]+=1;sports[row["sport"]]["correct"]+=ok
     out["accuracy"]=out["correct_top"]/out["markets_settled"] if out["markets_settled"] else None
@@ -92,6 +97,7 @@ def performance(ledger,parlays):
     out["result_accuracy"]=sum(x[1] for x in results)/len(results) if results else None
     out["result_brier"]=sum(x[0] for x in results)/len(results) if results else None
     out["result_count"]=len(results)
+    out["daily_accuracy"]=dict(sorted(daily.items(),reverse=True))
     out["market_breakdown"]={k:{"n":len(v),"brier":sum(x[0] for x in v)/len(v),"accuracy":sum(x[1] for x in v)/len(v)} for k,v in market_stats.items()}
     out["sports"]={k:{**v,"accuracy":v["correct"]/v["n"]} for k,v in sports.items()}
     ticket_stats=defaultdict(lambda:{"won":0,"lost":0,"pending":0,"void":0})
@@ -128,8 +134,9 @@ def standard_candidates(rows,active_keys=None):
     for r in rows:
         if r.get("settled") or r.get("inactive") or not r.get("markets") or moment(r["start"])<=moment(now_iso()):continue
         if active_keys is not None and r["key"] not in active_keys:continue
-        if r.get("news_flag") or r.get("calibration_power",1.0)!=1.0:continue  # headline-based uncertainty gate, not a medical assertion
+        if r.get("news_flag"):continue  # headline-based uncertainty gate, not a medical assertion
         c=r["context"]; rep=r.get("eligibility_validation",r["validation"])
+        if r.get("calibration_power",1.0)!=rep.get("calibration_power",1.0):continue
         if min(c["home_matches"],c["away_matches"])<7 :continue
         allowed={"result","btts","dc_1X","dc_X2","dc_12","total_1.5","total_2.5","total_3.5"}
         for m in r["markets"]:
@@ -175,11 +182,14 @@ def main():
     history=read_gz(STATE/"history.json.gz",[])
     ledger,parlays=archive.load(STATE)
     queried=read_gz(STATE/"queried.json.gz",{})
-    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried,quick=bool(history))
+    raw_history,upcoming,coverage,news,queried,observations=gather(history,today,queried,quick=bool(history),history_budget=0 if edition_locked and dt.datetime.now(TZ).hour!=12 else None)
     lineups,lineup_status=availability.collect(upcoming)
     nfl_reports=read_json(PUBLIC/"nfl-injury-research.json",{})
     odds_state=read_gz(STATE/"free-odds.json.gz",{})
-    odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
+    # Routine settlement-only runs do not consume odds credits or LLM usage.
+    if not edition_locked or any(local_day(e)!=day and event_key(e) not in ledger for e in upcoming):
+        odds_status=free_odds.supplement(upcoming,odds_state,lambda data:write_gz(STATE/"free-odds.json.gz",data))
+    else:odds_status={**previous.get("free_odds",{}),"run_mode":"settlement_only","requests":0}
     recovered=recover_finals(ledger,raw_history,now_iso())
     if recovered:
         raw_history=sorted({event_key(e):e for e in [*raw_history,*recovered]}.values(),key=lambda e:e["start"])
@@ -211,7 +221,7 @@ def main():
                 # lacks a builder, create a separately timestamped new forecast
                 # from today's pre-kickoff information, never retroactive.
                 if e["sport"]=="football" and not r.get("builder") and not r.get("settled"):
-                    params=models.get(e["league"],PARAMS[0]);power=feedback.get(family(e["league"]),{}).get("power",1.0)
+                    params=models.get(e["league"],PARAMS[0]);power=reports.get(e["league"],{}).get("calibration_power",1.0)
                     generated=now_iso();pr=predict(e,hist,params,False,power=power,as_of=generated)
                     if pr and moment(now_iso())<moment(e["start"]):
                         r["builder"]=builder.build_forecast(pr[0],power,reports.get(e["league"],{}),generated,params["name"],VERSION)
@@ -223,7 +233,7 @@ def main():
                 active_keys.add(key);rows.append({**r,"current_fixture_verified":True,"quote":e.get("quote"),"news":n,"news_flag":news_flag(n) or r.get("news_flag",False)});continue
             missing.append({**e,"reason":"Fixture identity/start time changed; original forecast not rewritten."});continue
         if edition_locked and local_day(e)==day:continue
-        params=models.get(e["league"],PARAMS[0]); power=feedback.get(family(e["league"]),{}).get("power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
+        params=models.get(e["league"],PARAMS[0]); power=reports.get(e["league"],{}).get("calibration_power",1.0); pr=predict(e,hist,params,power=power,as_of=now_iso())
         if not pr:
             missing.append({**e,"reason":"Insufficient settled league/team history for a responsible forecast."});continue
         # Forecasts created strictly before start (no hindsight writes).
@@ -272,11 +282,14 @@ def main():
         daily_parlays=previous.get("parlays",[])
         daily_builders=previous.get("builder_parlays",[])
     else:
-        daily_parlays=make_parlays(rows,day,parlays,active_keys)
-        daily_builders=builder.select_tickets(rows,day,parlays,active_keys,now_iso())
+        # Legacy forecasts stay visible but cannot create new tickets using
+        # qualification samples that were previously reused for model promotion.
+        qualified_rows=[r for r in rows if r.get("validation",{}).get("validation_protocol")=="three-way-purged-v1"]
+        daily_parlays=make_parlays(qualified_rows,day,parlays,active_keys)
+        daily_builders=builder.select_tickets([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso())
     euro=read_json(PUBLIC/"euro-odds-research.json",{})
     special_evidence=(euro.get("ticket_replay",{}).get("policies",{}).get(tickets.POLICY_VERSION,{}).get("tiers",{}).get("btts_win:special",{}) if euro.get("status")=="verified" and euro.get("method")==3 else {})
-    daily_btts_win=previous.get("btts_win_parlays",[]) if edition_locked else builder.select_btts_win(rows,day,parlays,active_keys,now_iso(),special_evidence)
+    daily_btts_win=previous.get("btts_win_parlays",[]) if edition_locked else builder.select_btts_win([r for r in qualified_rows if (r.get("builder") or {}).get("validation_protocol")=="three-way-purged-v1"],day,parlays,active_keys,now_iso(),special_evidence)
     # Supplemental score history is display-only, including previous college
     # season. Earlier forecast probabilities/context remain untouched.
     cutoff=(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso()
@@ -299,7 +312,7 @@ def main():
         "coverage":list(coverage.values()),"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
-    report["ai"]=optional_ai(report)
+    report["ai"]=previous.get("ai",{"status":"disabled"}) if edition_locked else optional_ai(report)
     write_gz(STATE/"queried.json.gz",queried);write_gz(STATE/"history.json.gz",raw_history)
     write_json(PUBLIC/"dashboard.json",report)
     print("Published:",len(rows),"forecasts;",len(missing),"unavailable;",stats["events_settled"],"settled.")

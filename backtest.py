@@ -50,24 +50,37 @@ def league_work(arg):
     for d,events in sorted(daily.items()):
         now=cutoff(d); prior=[e for e in items if moment(e["start"])<=now-H]
         tr,te=M.split_time(prior)
+        fit,promotion=M.development_split(tr)
         losses=[]; ns=[]
         for j in range(len(M.PARAMS)):
-            arr=[traincache.get(rowkey(e),[(None,[])]*len(M.PARAMS))[j][1] for e in tr]
+            arr=[traincache.get(rowkey(e),[(None,[])]*len(M.PARAMS))[j][1] for e in fit]
             losses.append(mean([v for a in arr for v in a]) if any(arr) else 1)
             ns.append(sum(bool(a) for a in arr))
         j=min((j for j in range(len(M.PARAMS)) if ns[j]>=30 and losses[j]+.003<losses[0]),key=lambda j:losses[j],default=0)
-        # Reproduce historical evidence counts from selected model's earlier holdout.
-        validation={"holdout_events":0,"markets":{},"builder_markets":{}}
+        # Approve any model change on a second set, never the qualification set.
+        if j:
+            pairs=[]
+            for e in promotion:
+                entry=traincache.get(rowkey(e))
+                if entry and entry[j][0] and entry[0][0]:
+                    y=M.actual({"id":"result"},*M.score(e))
+                    pairs.append((M.brier(market_for(entry[j][0],e,full=False)[0],y),M.brier(market_for(entry[0][0],e,full=False)[0],y)))
+            if len(pairs)<30 or mean([a for a,b in pairs])+.002>=mean([b for a,b in pairs]):j=0
+        def contexts(part):
+            return [(traincache[rowkey(e)][j][0],e) for e in part if rowkey(e) in traincache and traincache[rowkey(e)][j][0]]
+        power,_=M.select_power(contexts(fit),contexts(promotion))
+        # Reproduce historical evidence counts from the untouched qualification set.
+        validation={"validation_protocol":"three-way-purged-v1","calibration_power":power,"holdout_events":0,"markets":{},"builder_markets":{}}
         evidence=defaultdict(list); b_evidence=defaultdict(list); ce=defaultdict(list); bc=defaultdict(list)
         for e in te:
             k=rowkey(e); entry=traincache.get(k)
             if not entry or not entry[j][0] or not entry[0][0]:continue
             validation["holdout_events"]+=1
-            if (k,j) not in selected_cache:
+            if (k,j,power) not in selected_cache:
                 c=entry[j][0]
-                ms=market_for(c,e)
-                selected_cache[k,j]=(ms,B.probabilities(c) if e["sport"]=="football" else {})
-            ms,ps=selected_cache[k,j]
+                ms=market_for(c,e,power)
+                selected_cache[k,j,power]=(ms,B.probabilities(c,power) if e["sport"]=="football" else {})
+            ms,ps=selected_cache[k,j,power]
             for m in ms:
                 if m["id"] not in {"result","btts","total_2.5","dc_1X","dc_X2","dc_12","total_1.5","total_3.5"}:continue
                 v=M.brier(m,M.actual(m,*M.score(e)))
@@ -77,9 +90,6 @@ def league_work(arg):
                 y=int(B.matches(B.TEMPLATES[k],*M.score(e)));b_evidence[k].append(y);bc[k].append(("yes",p,y))
         validation["markets"]={k:{"n":len(x),"confidence_bins":summarize(ce[k])} for k,x in evidence.items()}
         validation["builder_markets"]={k:{"n":len(x),"observed":mean(x),"confidence_bins":summarize(bc[k])} for k,x in b_evidence.items()}
-        # Simulated locked forecasts are only settled once score availability cutoff passed.
-        settled={k:r for k,r in locked.items() if moment(r["start"])<=now-H}
-        power=M.feedback_calibration(settled).get(league,{}).get("power",1.0) if len(settled)>=60 else 1.0
         for e in events:
             if moment(e["start"])<=now: no+=1;continue
             c=M.context(e,prior,M.PARAMS[j],as_of=now.isoformat()); fixed=M.context(e,prior,M.PARAMS[0],as_of=now.isoformat())
@@ -160,6 +170,6 @@ def main():
         n=len(rs);return {"n":n,"wins":sum(r["y"] for r in rs),"observed":mean([r["y"] for r in rs]),"mean_probability":mean([r["p"] for r in rs])}
     mc=Counter();pc=Counter()
     for x in res:mc.update(x[3]);pc.update(x[4])
-    report={"input_sha256":hashlib.sha256(Path(a.history).read_bytes()).hexdigest(),"version":M.VERSION,"raw":len(raw),"unique_valid":len(hist),"integrity":integrity,"start":hist[0]["start"],"end":hist[-1]["start"],"matches_forecast":len(rows),"no_forecast":len(hist)-len(rows),"forecast_days":len(byday),"input_leagues":{k:len(v) for k,v in groups.items()},"model_counts":dict(mc),"calibration_powers":dict(pc),"results":stats(result),"results_by_league":grouped(result,lambda r:r["league"],stats),"results_by_sport":grouped(result,lambda r:r["sport"],stats),"result_calibration":grouped(result,lambda r:min(int(r["p"]*10),9),stats),"market_count":len(scores),"markets":grouped(scores,lambda r:r["sport"]+":"+r["group"],stats),"market_calibration":grouped(scores,lambda r:min(int(r["p"]*10),9),stats),"builder_count":len(combos),"builder_templates":grouped(combos,lambda r:r["id"],combostats),"builder_calibration":grouped(combos,lambda r:min(int(r["p"]*10),9),combostats),"ticket_counts":len(tickets),"daily_portfolio":run.tickets.portfolio(tickets.values()),"tickets":grouped(ticket_rows,lambda r:r["kind"]+":"+r["tier"],ticketstats),"ticket_legs":grouped(legs,lambda r:r["kind"]+":"+r["tier"],legstats),"ticket_rows":ticket_rows,"notes":["Result-only historical archive; daily midnight Europe/Brussels forecasts; six hour assumed result availability; no historical news, odds, injuries, cancellation or fixture-list snapshots. Not ROI, live prospective accuracy, or a full historical market replay.","Replay uses final observed fixture list, assumes known at forecast time; historical validation approximates production model using same purged split and training score thresholds; no retrospective selection of final replay outputs."] }
+    report={"input_sha256":hashlib.sha256(Path(a.history).read_bytes()).hexdigest(),"version":M.VERSION,"validation_protocol":"three-way-purged-v1","raw":len(raw),"unique_valid":len(hist),"integrity":integrity,"start":hist[0]["start"],"end":hist[-1]["start"],"matches_forecast":len(rows),"no_forecast":len(hist)-len(rows),"forecast_days":len(byday),"input_leagues":{k:len(v) for k,v in groups.items()},"model_counts":dict(mc),"calibration_powers":dict(pc),"results":stats(result),"results_by_league":grouped(result,lambda r:r["league"],stats),"results_by_sport":grouped(result,lambda r:r["sport"],stats),"result_calibration":grouped(result,lambda r:min(int(r["p"]*10),9),stats),"market_count":len(scores),"markets":grouped(scores,lambda r:r["sport"]+":"+r["group"],stats),"market_calibration":grouped(scores,lambda r:min(int(r["p"]*10),9),stats),"builder_count":len(combos),"builder_templates":grouped(combos,lambda r:r["id"],combostats),"builder_calibration":grouped(combos,lambda r:min(int(r["p"]*10),9),combostats),"ticket_counts":len(tickets),"daily_portfolio":run.tickets.portfolio(tickets.values()),"tickets":grouped(ticket_rows,lambda r:r["kind"]+":"+r["tier"],ticketstats),"ticket_legs":grouped(legs,lambda r:r["kind"]+":"+r["tier"],legstats),"ticket_rows":ticket_rows,"notes":["Result-only historical archive; daily midnight Europe/Brussels forecasts; six hour assumed result availability; no historical news, odds, injuries, cancellation or fixture-list snapshots. Not ROI, live prospective accuracy, or a full historical market replay.","Replay uses final observed fixture list, assumes known at forecast time; historical validation approximates production model using fit/promotion/qualification purged splits and training score thresholds; production additionally checks external research evidence; no retrospective selection of final replay outputs."] }
     Path(a.output).write_text(json.dumps(report,indent=2));print(json.dumps({k:report[k] for k in ("raw","unique_valid","matches_forecast","forecast_days","results","ticket_counts","tickets")},indent=2))
 if __name__=="__main__":main()

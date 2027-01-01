@@ -216,6 +216,31 @@ def split_time(items,ratio=.78,gap_hours=6):
     test=[x for x in items if moment(x["start"])>=split]
     return train[-160:],test[-200:]
 
+def development_split(training):
+    """Reserve independent model-promotion results inside development; never
+    use the final qualification holdout to select parameters or temperature."""
+    if len(training)<90:return training,[]
+    boundary=moment(training[int(len(training)*.65)]["start"])
+    fit=[e for e in training if moment(e["start"])<=boundary-dt.timedelta(hours=6)]
+    promotion=[e for e in training if moment(e["start"])>=boundary]
+    return (fit,promotion) if len(fit)>=40 and len(promotion)>=30 else (training,[])
+
+def select_power(fit,promotion):
+    """Fit a coherent distribution temperature on past scores, independently
+    confirm on promotion scores; qualification is a third untouched set."""
+    if len(fit)<40 or len(promotion)<30:return 1.0,{"status":"insufficient_development","fit":len(fit),"promotion":len(promotion)}
+    def loss(rows,power):
+        vals=[]
+        for c,e in rows:
+            ms=football_markets(c,False,power) if e["sport"]=="football" else other_markets(c,e,False,power)
+            vals.extend(brier(m,actual(m,*score(e))) for m in ms if actual(m,*score(e)) in {o["id"] for o in m["outcomes"]})
+        return avg(vals,1.0)
+    baseline=loss(fit,1.0)
+    chosen=min((.35,.5,.7,.85,1.0,1.15,1.3,1.5),key=lambda p:loss(fit,p)+.002*abs(p-1))
+    before=loss(promotion,1.0);after=loss(promotion,chosen)
+    accepted=chosen!=1.0 and loss(fit,chosen)+.002<baseline and after+.002<before
+    return chosen if accepted else 1.0,{"status":"accepted" if accepted else "baseline_retained","candidate":chosen,"fit":len(fit),"promotion":len(promotion),"promotion_baseline_brier":round(before,6),"promotion_candidate_brier":round(after,6)}
+
 def tune(history,research=None,multisport=None,euro_odds=None):
     research={x["canonical_league"]:x for x in (research or {}).get("competitions",[])} if (research or {}).get("engine_version")==VERSION else {}
     other=(multisport or {}).get("leagues",{}) if (multisport or {}).get("model_version")==VERSION else {}
@@ -231,10 +256,11 @@ def tune(history,research=None,multisport=None,euro_odds=None):
     models={};reports={}
     for league,items in groups.items():
         training,holdout=split_time(items)
+        fit,promotion=development_split(training)
         scores=[]
         for p in PARAMS:
             loss=[]; event_count=0
-            for e in training:
+            for e in fit:
                 pred=predict(e,items,p,False)
                 if pred:
                     event_count+=1
@@ -247,13 +273,13 @@ def tune(history,research=None,multisport=None,euro_odds=None):
         candidate=best[2]["name"]; gate="baseline"
         if best[2]!=PARAMS[0]:
             paired=[]
-            for e in holdout:
+            for e in promotion:
                 new=predict(e,items,best[2],False);old=predict(e,items,PARAMS[0],False)
                 if new and old:
                     y=actual(new[1][0],*score(e))
                     paired.append((brier(new[1][0],y),brier(old[1][0],y)))
             external=research.get(league)
-            passed=len(paired)>=40 and avg([x[0] for x in paired],1)+.002<avg([x[1] for x in paired],0)
+            passed=len(paired)>=30 and avg([x[0] for x in paired],1)+.002<avg([x[1] for x in paired],0)
             alt=euro.get(league,{})
             # For the predeclared opponent-adjusted candidate use the more
             # recent 2025/26 matched European odds test when it has >=200
@@ -267,10 +293,13 @@ def tune(history,research=None,multisport=None,euro_odds=None):
             else:gate="accepted" if passed else "holdout_not_improved"
             if not passed:best=base
         loss,n,params,training_events=best
+        def contexts(part):
+            return [(c,e) for e in part if (c:=context(e,items,params)) is not None]
+        power,power_report=select_power(contexts(fit),contexts(promotion))
         hold=[]; hit=[]; by_market=defaultdict(list); confidence=defaultdict(list); baseline=[];groups_count=0; builder_validation=defaultdict(list)
         from .builder import probabilities, TEMPLATES, matches as combo_matches
         for e in holdout:
-            pred=predict(e,items,params,False); old=predict(e,items,PARAMS[0],False)
+            pred=predict(e,items,params,False,power); old=predict(e,items,PARAMS[0],False)
             if not pred or not old:continue
             groups_count+=1
             for m,base in zip(pred[1],old[1]):
@@ -280,9 +309,9 @@ def tune(history,research=None,multisport=None,euro_odds=None):
                 top=max(m["outcomes"],key=lambda o:o["p"]); ok=top["id"]==y; hit.append(ok)
                 by_market[m["id"]].append((v,ok,top["p"]));confidence[m["id"]].append((top["id"],top["p"],ok))
             if e["sport"]=="football":
-                for k,p in probabilities(pred[0]).items():
+                for k,p in probabilities(pred[0],power).items():
                     y=combo_matches(TEMPLATES[k],*score(e));builder_validation[k].append((p,y))
-            full=predict(e,items,params,True)
+            full=predict(e,items,params,True,power)
             if full:
                 for m in full[1]:
                     if m["id"] not in {"dc_1X","dc_X2","dc_12","total_1.5","total_3.5"}:continue
@@ -292,18 +321,18 @@ def tune(history,research=None,multisport=None,euro_odds=None):
         market_reports={k:{"n":len(vals),"brier":round(avg([x[0] for x in vals],0),4),
                             "accuracy":round(avg([x[1] for x in vals],0),4),
                             "mean_confidence":round(avg([x[2] for x in vals],0),4),"confidence_bins":summarize(confidence[k])} for k,vals in by_market.items()}
-        report={"model":params["name"],"candidate":candidate,"promotion_gate":gate,"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
+        report={"validation_protocol":"three-way-purged-v1","calibration_power":power,"temperature_validation":power_report,"promotion_events":len(promotion),"promotion_end":promotion[-1]["start"] if promotion else None,"model":params["name"],"candidate":candidate,"promotion_gate":gate,"validation":n,"training_events":training_events,"holdout":len(hold),"holdout_events":groups_count,
                 "brier":round(avg(hold,0),4) if hold else None,"baseline_brier":round(avg(baseline,0),4) if baseline else None,
                 "accuracy":round(avg(hit,0),4) if hit else None,"markets":market_reports,
                 "builder_markets":{k:{"n":len(v),"brier":round(avg([(p-y)**2 for p,y in v],0),4),
                 "observed":round(avg([y for p,y in v],0),4),"mean_probability":round(avg([p for p,y in v],0),4),"confidence_bins":summarize([("yes",p,y) for p,y in v])} for k,v in builder_validation.items()},
-                "validation_end":training[-1]["start"] if training else None,"holdout_start":holdout[0]["start"] if holdout else None}
+                "validation_end":fit[-1]["start"] if fit else None,"holdout_start":holdout[0]["start"] if holdout else None}
         # Only same league, same exact model and recent completed test season.
         # This is separate evidence, not merged results or inflated live sample counts.
         ext=research.get(league,{}) or other.get(league,{})
         try:
             age=(dt.datetime.now(dt.timezone.utc).date()-dt.date.fromisoformat(ext["test_last_date"])).days
-            if 2<=age<=730:
+            if 2<=age<=730 and power==1.0:
                 extra=ext.get("ticket_evidence",{}).get(params["name"],{})
                 for kind in ("markets","builder_markets"):
                     for k,v in extra.get(kind,{}).items():
@@ -315,8 +344,8 @@ def tune(history,research=None,multisport=None,euro_odds=None):
         # Select evidence per exact outcome/bin by sample size, not observed win
         # rate; never sum potentially overlapping sources. Prefer local rolling
         # evidence in qualify() whenever it has the required sample.
-        external=alt.get("ticket_evidence",{}).get(params["name"],{})
-        if not external and alt.get("candidate")==params["name"]:
+        external=alt.get("ticket_evidence",{}).get(params["name"],{}) if power==1.0 else {}
+        if power==1.0 and not external and alt.get("candidate")==params["name"]:
             external={"builder_markets":alt.get("combinations",{})}
         for kind in ("markets","builder_markets"):
             for k,v in external.get(kind,{}).items():

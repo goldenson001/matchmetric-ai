@@ -1,0 +1,79 @@
+"""Fail-closed integrity check before publishing new dashboard or archive data."""
+import gzip,json,math,subprocess
+from pathlib import Path
+from .identity import moment
+from .model import actual
+from .builder import matches
+from .archive import load
+
+def probabilities(row):
+    return {m['id']:tuple((o['id'],o['p']) for o in m['outcomes']) for m in row['markets']}
+
+def errors(ledger,tickets,dashboard,previous=None):
+    failures=[]
+    def require(ok,label):
+        if not ok:failures.append(label)
+    for key,r in ledger.items():
+        try:
+            require(moment(r['forecast_at'])<moment(r['start']),key+': late forecast')
+            if r.get('settled',{}).get('result_start'):require(moment(r['forecast_at'])<moment(r['settled']['result_start']),key+': late revised kickoff')
+            require(len({m['id'] for m in r['markets']})==len(r['markets']),key+': duplicated market')
+            for m in r['markets']:
+                outcomes=m['outcomes'];p=[o['p'] for o in outcomes]
+                require(bool(p) and len({o['id'] for o in outcomes})==len(p) and all(type(v) in (float,int) and math.isfinite(v) and 0<=v<=1 for v in p) and abs(sum(p)-1)<.0001,key+': invalid probability '+m['id'])
+                if r.get('settled'):
+                    y=actual(m,r['settled']['home'],r['settled']['away'])
+                    require(m.get('actual')==(y if y in {o['id'] for o in outcomes} else None),key+': settlement mismatch '+m['id'])
+            b=r.get('builder')
+            if b:
+                require(moment(b['forecast_at'])<moment(r['start']),key+': late builder')
+                for c in b['combinations']:
+                    require(type(c['p']) in (float,int) and 0<=c['p']<=1,key+': invalid builder probability')
+                    if r.get('settled'):require(c.get('actual')==matches(c['components'],r['settled']['home'],r['settled']['away']),key+': builder settlement mismatch')
+        except (KeyError,ValueError,TypeError) as e:failures.append(key+': malformed forecast '+type(e).__name__)
+    for key,t in tickets.items():
+        try:
+            ids=[l['event_key'] for l in t['legs']];require(len(ids)>=2 and len(ids)==len(set(ids)),key+': duplicated/insufficient legs')
+            product=math.prod(l['p'] for l in t['legs']);require(abs(t['joint_estimate']-product)<.00001,key+': joint probability mismatch')
+            leg_results=[];void=False
+            for l in t['legs']:
+                r=ledger[l['event_key']];require(moment(t['generated_at'])<moment(r['start']),key+': late ticket')
+                choices=(r.get('builder') or {}).get('combinations',[]) if l['market_id']=='builder' else next(m['outcomes'] for m in r['markets'] if m['id']==l['market_id'])
+                o=next(c for c in choices if c['id']==l['outcome_id']);require(abs(o['p']-l['p'])<.00001,key+': selection probability changed')
+                void=void or bool(r.get('superseded_by') or (r.get('inactive') and not r.get('settled')))
+                if r.get('settled'):
+                    h,a=r['settled']['home'],r['settled']['away']
+                    if l['market_id']=='builder':leg_results.append(matches(o['components'],h,a))
+                    else:leg_results.append(actual(next(m for m in r['markets'] if m['id']==l['market_id']),h,a)==l['outcome_id'])
+            if t.get('status')!='void':
+                expected='void' if void else 'lost' if False in leg_results else 'won' if len(leg_results)==len(ids) else 'pending'
+                require(t.get('status')==expected,key+': ticket settlement mismatch')
+        except (KeyError,ValueError,TypeError,StopIteration) as e:failures.append(key+': malformed ticket '+type(e).__name__)
+    rows=dashboard.get('matches',[]);require(len({r['key'] for r in rows})==len(rows),'duplicated dashboard matches')
+    for r in rows:require(r['key'] in ledger and probabilities(r)==probabilities(ledger[r['key']]),r['key']+': dashboard not frozen ledger')
+    if previous and previous.get('date')==dashboard.get('date') and previous.get('status')!='initializing' and previous.get('matches'):
+        require([r['key'] for r in rows]==[r['key'] for r in previous['matches']],'same-day edition changed membership')
+        before={r['key']:probabilities(r) for r in previous['matches']}
+        for r in rows:require(r['key'] in before and probabilities(r)==before[r['key']],r['key']+': original forecast changed')
+    return failures
+
+def main():
+    root=Path(__file__).resolve().parents[1];state=root/'state';public=root/'site'/'data';ledger,tickets=load(state)
+    dashboard=json.loads((public/'dashboard.json').read_text());previous=None
+    try:previous=json.loads(subprocess.check_output(['git','show','HEAD:site/data/dashboard.json'],cwd=root,stderr=subprocess.DEVNULL))
+    except (subprocess.CalledProcessError,FileNotFoundError,ValueError):pass
+    problems=errors(ledger,tickets,dashboard,previous)
+    # Compare immutable forecast probabilities of every previous archive shard, not merely current day.
+    try:
+        paths=subprocess.check_output(['git','ls-tree','-r','--name-only','HEAD','state/archive'],cwd=root,stderr=subprocess.DEVNULL).decode().splitlines()
+    except (subprocess.CalledProcessError,FileNotFoundError):paths=[]
+    for path in paths:
+        if not path.endswith('.json.gz'):continue
+        old=json.loads(gzip.decompress(subprocess.check_output(['git','show','HEAD:'+path],cwd=root)))
+        for key,row in old['matches'].items():
+            if key not in ledger or probabilities(row)!=probabilities(ledger[key]):problems.append(key+': archived forecast removed or changed')
+        for key,t in old['parlays'].items():
+            if key not in tickets or t['legs']!=tickets[key]['legs']:problems.append(key+': archived ticket removed or changed')
+    print('Release check:',len(ledger),'forecasts;',len(tickets),'tickets;',len(problems),'integrity failures')
+    if problems:raise SystemExit('\n'.join(problems[:30]))
+if __name__=='__main__':main()
