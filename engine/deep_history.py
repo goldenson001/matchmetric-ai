@@ -33,8 +33,8 @@ def url(season,division):
 
 def collect(limit=12):
     CACHE.mkdir(parents=True,exist_ok=True)
-    # First cover Championship long-term gaps, then other divisions.
-    jobs=[(y,2) for y in [2017,2014,2012,2025,2024,2023,2022,2021,2020,2019,2018,2016,2015,2013,2011,2010]]+[(y,d) for y in range(2025,2015,-1) for d in (1,3,4)]
+    # Prioritize recent active lower divisions; do not starve them behind Championship.
+    jobs=[(y,d) for y in range(2025,2015,-1) for d in (3,4,2,1)]+[(y,2) for y in (2014,2012,2015,2013,2011,2010)]
     attempted=0;errors=[]
     for y,d in jobs:
         s=f'{y}-{str(y+1)[-2:]}';p=CACHE/f'{s}-{d}.json.gz'

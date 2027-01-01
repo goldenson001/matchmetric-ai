@@ -82,10 +82,10 @@ def display_form(e,history,as_of):
         result=[]
         for x in hist:
             hs,ats=model_team(x,"home"),model_team(x,"away")
-            if t==hs:result.append({"date":x["start"][:10],"opponent":x["away"],"for":x["home_score"],"against":x["away_score"]})
-            elif t==ats:result.append({"date":x["start"][:10],"opponent":x["home"],"for":x["away_score"],"against":x["home_score"]})
+            if t==hs:result.append({"date":x["start"][:10],"opponent":x["away"],"for":x["home_score"],"against":x["away_score"],"source":x.get("source"),"source_url":x.get("source_url")})
+            elif t==ats:result.append({"date":x["start"][:10],"opponent":x["home"],"for":x["away_score"],"against":x["home_score"],"source":x.get("source"),"source_url":x.get("source_url")})
         return result[-5:]
-    h2h=[{"date":x["start"][:10],"home":x["home"],"away":x["away"],"home_score":x["home_score"],"away_score":x["away_score"]} for x in hist if {model_team(x,"home"),model_team(x,"away")}=={h,a}][-5:]
+    h2h=[{"date":x["start"][:10],"home":x["home"],"away":x["away"],"home_score":x["home_score"],"away_score":x["away_score"],"source":x.get("source"),"source_url":x.get("source_url")} for x in hist if {model_team(x,"home"),model_team(x,"away")}=={h,a}][-5:]
     return {"home_form":form(h),"away_form":form(a),"h2h":h2h}
 def context(e, history, params, as_of=None):
     kickoff=moment(e["start"])

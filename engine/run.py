@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -299,8 +299,13 @@ def main():
     # season. Earlier forecast probabilities/context remain untouched.
     cutoff=(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso()
     display_hist,_=college_history.merge(hist,college_history.display_lookup(now_iso()))
-    deep_status=deep_history.collect(limit=12 if not (deep_history.CACHE.exists() and any(deep_history.CACHE.glob("*.json.gz"))) else 4) if not edition_locked or not previous.get("deep_history") or dt.datetime.now(TZ).hour==12 else previous.get("deep_history",{})
+    deep_status=deep_history.collect(limit=16 if not previous.get("team_history") else 4) if not edition_locked or not previous.get("team_history") or dt.datetime.now(TZ).hour==12 else previous.get("deep_history",{})
     historical_display=deep_history.load()
+    # Target actual gaps after incorporating the league archives, without retraining.
+    seed=[{**m,"display_history":deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))} for m in rows+missing]
+    extra_history,team_status=team_history.collect(seed,dt.datetime.now(dt.timezone.utc),limit=60 if not previous.get("team_history") else 24)
+    from .identity import dedupe_finals
+    display_hist,_=dedupe_finals(display_hist+extra_history)
     def supplemental(m):
         candidate=deep_history.supplement(m,display_hist,historical_display,m.get("forecast_at") or min(cutoff,m["start"]))
         base=m.get("display_history") or m.get("context") or {}
@@ -317,7 +322,7 @@ def main():
     if edition_locked and any(t.get("legs") for t in previous.get("btts_win_parlays",[])):daily_btts_win=edition.fixed_cards(previous["btts_win_parlays"],parlays)
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"edition_generated_at":(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso(),"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"deep_history":deep_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
+        "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=previous.get("ai",{"status":"disabled"}) if edition_locked else optional_ai(report)
