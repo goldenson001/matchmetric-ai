@@ -6,7 +6,7 @@ from collections import defaultdict
 from .feed import TZ,UTC,gather,match_news,now_iso,LEAGUES,recover_finals
 from .evidence import qualify
 from .identity import family, same_fixture, dedupe_finals, moment, signature
-from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded
+from . import archive,builder,free_odds,tickets,college_history,availability,edition,deep_history,deep_qualification,team_history,history_review,expanded,corner_tickets
 from .model import VERSION,PARAMS,event_key,predict,tune,valid,actual,brier,score,feedback_calibration,display_form
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -109,7 +109,7 @@ def performance(ledger,parlays):
                 combo=next((c for c in (r.get("builder") or {}).get("combinations",[]) if c["id"]==leg["outcome_id"]),None)
                 if combo and "actual" in combo:results.append(combo["actual"])
             else:
-                m=next((m for m in r["markets"] if m["id"]==leg["market_id"]),None) if r else None
+                m=next((m for m in [*r["markets"],*r.get("expanded_markets",[])] if m["id"]==leg["market_id"]),None) if r else None
                 if m and m.get("actual") is not None:results.append(m["actual"]==leg["outcome_id"])
         if any(ledger.get(leg["event_key"],{}).get("superseded_by") or (ledger.get(leg["event_key"],{}).get("inactive") and not ledger.get(leg["event_key"],{}).get("settled")) for leg in p["legs"]):p["status"]="void"
         if p.get("status")=="void":
@@ -345,14 +345,16 @@ def main():
     market_status["fixtures_with_stat_markets"]=sum(any(m.get("stat_kind") for m in r.get("expanded_markets",[])) for r in rows)
     market_status["fixtures_with_player_markets"]=sum(any(m.get("player_kind") for m in r.get("expanded_markets",[])) for r in rows)
     market_status["fixtures_with_score_markets"]=sum(any(m.get("method")=="score-matrix" for m in r.get("expanded_markets",[])) for r in rows)
+    daily_corners=corner_tickets.select(rows,day,parlays,active_keys,now_iso(),market_status["replay"])
     stats=performance(ledger,parlays)
+    daily_corners=edition.fixed_cards(daily_corners,parlays)
     daily_parlays=edition.fixed_cards(daily_parlays,parlays)
     daily_builders=edition.fixed_cards(daily_builders,parlays)
     daily_btts_win=edition.fixed_cards(daily_btts_win,parlays)
     # Previously issued tickets stay visible and remain unchanged.
     archive_info=archive.publish(STATE,PUBLIC,ledger,parlays)
     report={"schema":1,"version":VERSION,"date":day,"edition_generated_at":(previous.get("edition_generated_at") or previous.get("generated_at")) if edition_locked else now_iso(),"generated_at":now_iso(),"timezone":"Europe/Brussels","matches":rows,"unavailable":missing,
-        "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"expanded_status":market_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"archive":archive_info,"free_odds":odds_status,
+        "coverage":list(coverage.values()),"deep_history":deep_status,"team_history":team_status,"expanded_status":market_status,"early_next_day_forecasts":early_previews,"historical_results":len(hist),"raw_historical_results":len(raw_history),"data_integrity":integrity,"college_history":read_json(PUBLIC/"college-history.json",{}),"college_coverage_replay":read_json(PUBLIC/"college-coverage-replay.json",{}),"euro_odds_research":read_json(PUBLIC/"euro-odds-research.json",{}),"availability_status":lineup_status,"parlays":daily_parlays,"builder_parlays":daily_builders,"btts_win_parlays":daily_btts_win,"corner_parlays":daily_corners,"archive":archive_info,"free_odds":odds_status,
         "performance":stats,"validation":{k:v for k,v in reports.items() if k==family(k)},"feedback_calibration":feedback,"historical_corpus":corpus,"multisport_corpus":read_json(PUBLIC/"multisport.json",{}),"multisport_research":read_json(PUBLIC/"multisport-research.json",{}),"open_research":read_json(PUBLIC/"open-research.json",{}),"btts_price_research":read_json(PUBLIC/"btts-price-research.json",{}),"nfl_injury_research":read_json(PUBLIC/"nfl-injury-research.json",{}),"research":{**{k:v for k,v in research.items() if k!="competitions"},"competitions":[{k:v for k,v in x.items() if k in ("league","canonical_league","development_season","test_season","candidate","result","fixed_result","research_gate_passed")} for x in research.get("competitions",[])]},"history_parlays":sorted(parlays.values(),key=lambda x:x.get("date",""),reverse=True)[:30],
         "status":"ready" if all(x["today_ok"] and not x["errors"] and not x["last_error"] for x in coverage.values()) else "partial" if any(x["today_ok"] for x in coverage.values()) else "source_unavailable"}
     report["ai"]=previous.get("ai",{"status":"disabled"}) if edition_locked else optional_ai(report)

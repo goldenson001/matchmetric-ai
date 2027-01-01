@@ -17,6 +17,19 @@ STATS={
     "fouls":(("foulsCommitted","fouls"),"Fouls",(19.5,21.5,23.5,25.5),(8.5,10.5,12.5)),
     "offsides":(("offsides",),"Offsides",(1.5,2.5,3.5,4.5),(0.5,1.5,2.5)),
 }
+# Fixed, non-redundant same-match corner scenarios. Evaluate paired
+# observations directly; multiplying correlated team/total marginals is invalid.
+CORNER_COMBOS={
+    "stat_corners_combo_both_3":("Both teams 3+ corners",lambda h,a:h>=3 and a>=3),
+    "stat_corners_combo_both_4":("Both teams 4+ corners",lambda h,a:h>=4 and a>=4),
+    "stat_corners_combo_home3_total9":("Home 3+ corners + total 9+",lambda h,a:h>=3 and h+a>=9),
+    "stat_corners_combo_away3_total9":("Away 3+ corners + total 9+",lambda h,a:a>=3 and h+a>=9),
+    "stat_corners_combo_home4_total10":("Home 4+ corners + total 10+",lambda h,a:h>=4 and h+a>=10),
+    "stat_corners_combo_away4_total10":("Away 4+ corners + total 10+",lambda h,a:a>=4 and h+a>=10),
+    "stat_corners_combo_home_most_total8":("Home most corners + total 8+",lambda h,a:h>a and h+a>=8),
+    "stat_corners_combo_away_most_total8":("Away most corners + total 8+",lambda h,a:a>h and h+a>=8),
+    "stat_corners_combo_both3_total9":("Both teams 3+ corners + total 9+",lambda h,a:h>=3 and a>=3 and h+a>=9),
+}
 PLAYER={"goal":(("totalGoals","goals"),"To score"),"assist":(("goalAssists","assists"),"To assist"),
         "target":(("shotsOnTarget","shotsOnGoal"),"1+ shot on target")}
 SOCCER={x[2] for x in feed.LEAGUES if x[0]=="football"}
@@ -135,6 +148,8 @@ def stat_predictions(e,rows,now):
         for l in totals:add(model.binary(f"stat_{kind}_total_{l}",f"Total {label.lower()} {l}",f"Over {l}",f"Under {l}",p(lambda h,a:h+a>l),l))
         for side in ("home","away"):
             for l in team_lines:add(model.binary(f"stat_{kind}_{side}_{l}",f"{side.title()} {label.lower()} {l}",f"Over {l}",f"Under {l}",p(lambda h,a:(h if side=="home" else a)>l),l))
+        if kind=="corners":
+            for k,(title,fn) in CORNER_COMBOS.items():add(model.binary(k,title,"Yes","No",p(fn)))
         add(model.market(f"stat_{kind}_most",f"Most {label.lower()}",[(k,k.title(),p(lambda h,a,k=k:result(h,a)==k)) for k in ("home","draw","away")]))
     for kind,label in (("half","Half-time"),("second_half","Second-half"),("htft","Half-time / full-time")):
         games=matching(rows,e,now,kind)
@@ -253,6 +268,7 @@ def actual(m,row,details):
     if pair is None:return None
     if m["stat_kind"]=="htft":return result(*pair[:2])+"_"+result(*pair[2:])
     h,a=pair
+    if m["id"] in CORNER_COMBOS:return "yes" if CORNER_COMBOS[m["id"]][1](h,a) else "no"
     if m["id"].endswith("_most") or m["id"].endswith("_result"):return result(h,a)
     if m["id"].endswith("_btts"):return "yes" if min(h,a)>0 else "no"
     line=m.get("line")
@@ -310,7 +326,7 @@ def replay(cache):
     for v in cache.values():
         if v.get("data"):groups[v["data"]["league"]].append(v["data"])
     rows=sorted((r for group in groups.values() for r in sorted(group,key=lambda r:r["start"])[-500:]),key=lambda r:r["start"])
-    metrics=defaultdict(list)
+    metrics=defaultdict(list);corner_bins=defaultdict(list)
     for i,e in enumerate(rows):
         if i<len(rows)*.6:continue
         for m in stat_predictions(e,rows[:i],e["start"]):
@@ -318,4 +334,7 @@ def replay(cache):
             if y:
                 top=max(m["outcomes"],key=lambda o:o["p"])
                 metrics[m["id"]].append((model.brier(m,y),int(top["id"]==y)))
-    return {k:{"n":len(v),"brier":sum(x[0] for x in v)/len(v),"accuracy":sum(x[1] for x in v)/len(v)} for k,v in metrics.items()}
+                if m["id"] in CORNER_COMBOS:
+                    corner_bins[m["id"]].append(("yes",next(o["p"] for o in m["outcomes"] if o["id"]=="yes"),y=="yes"))
+    from .evidence import summarize
+    return {k:{"n":len(v),"brier":sum(x[0] for x in v)/len(v),"accuracy":sum(x[1] for x in v)/len(v),**({"confidence_bins":summarize(corner_bins[k])} if k in CORNER_COMBOS else {})} for k,v in metrics.items()}

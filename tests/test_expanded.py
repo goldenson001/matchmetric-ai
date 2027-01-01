@@ -43,3 +43,36 @@ class ExpandedTest(unittest.TestCase):
         ps=expanded.player_predictions(E,rows,NOW,lineup);self.assertEqual(len(ps),3)
         self.assertIsNone(expanded.actual(ps[0],{"settled":{"home":2,"away":1}},{**r,"players":{}}))
 if __name__=="__main__":unittest.main()
+
+class CornerMegaTests(unittest.TestCase):
+    def fixtures(self):
+        from engine import corner_tickets
+        mid="stat_corners_combo_both_3"
+        rows=[{**E,"id":str(100+i),"key":str(i),"home":f"Home {i}","away":f"Away {i}","home_id":str(2*i+1),"away_id":str(2*i+2),
+               "league_name":"Championship","markets":[],"forecast_at":NOW,
+               "expanded_markets":[{**model.binary(mid,"Both teams 3+ corners","Yes","No",.8),"stat_kind":"corners","forecast_at":NOW}]} for i in range(10)]
+        replay={mid:{"confidence_bins":{"yes:8":{"n":40,"wins":35}}}}
+        return rows,replay
+    def test_corner_combo_joint_and_actual(self):
+        detail=expanded.parse_summary(final(),summary(final()),NOW)
+        row={"settled":{"home":2,"away":1}}
+        m={"id":"stat_corners_combo_both3_total9","stat_kind":"corners"}
+        self.assertEqual(expanded.actual(m,row,detail),"yes")
+        self.assertEqual(expanded.actual(m,row,{**detail,"stats":{"corners":[8,1]}}),"no")
+        self.assertIsNone(expanded.actual(m,row,{**detail,"stats":{}}))
+    def test_megaticket_gate_immutable_and_settlement(self):
+        from engine import corner_tickets,run
+        rows,replay=self.fixtures();ledger={}
+        self.assertFalse(corner_tickets.select(rows,"2027-01-01",ledger,set(r["key"] for r in rows),NOW,{})[0]["legs"])
+        self.assertFalse(corner_tickets.select(rows[:4],"2027-01-01",ledger,set(r["key"] for r in rows),NOW,replay)[0]["legs"])
+        card=corner_tickets.select(rows,"2027-01-01",ledger,set(r["key"] for r in rows),NOW,replay)[0]
+        self.assertEqual(len(card["legs"]),8);self.assertIsNone(card["quoted_combined_decimal"])
+        self.assertAlmostEqual(card["joint_estimate"],.8**8)
+        self.assertEqual(corner_tickets.select([], "2027-01-01",ledger,set(),NOW,{})[0],card)
+        rmap={r["key"]:r for r in rows}
+        for leg in card["legs"]:
+            r=rmap[leg["event_key"]];r["settled"]={"home":2,"away":1}
+        run.performance(rmap,ledger);self.assertEqual(card["status"],"pending")
+        rmap[card["legs"][0]["event_key"]]["expanded_markets"][0]["actual"]="no"
+        run.performance(rmap,ledger);self.assertEqual(card["status"],"lost")
+        self.assertEqual(release_check.errors(rmap,ledger,{"matches":rows}),[])

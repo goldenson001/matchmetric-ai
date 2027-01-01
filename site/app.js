@@ -37,6 +37,7 @@ function warning(){
 function parlayCard(p){
  const cls=p.tier||'conservative', legs=p.legs||[];
  let range=p.kind==='btts_win'?'Two football matches · 35%+ per combination':p.kind==='builder'?(cls==='conservative'?'65%+ per same-match combination':cls==='balanced'?'50–64.9% per combination':'35–49.9% per combination'):(cls==='conservative'?'85%+ each leg':cls==='balanced'?'80–84.9% each leg':'70–79.9% each leg');
+ if(p.kind==='corner_mega')range='5–8 distinct matches · research only · no verified bookmaker odds';
  if(p.threshold_basis==='joint')range=(legs.length?legs.length+' fixtures':'2–4 fixtures')+' · '+fmt(p.target_min)+(p.target_max>=1?'+':'–'+fmt(p.target_max))+' combined model estimate · '+fmt(p.min_leg_probability)+'+ per leg';
  if(p.minimum_quoted_decimal)range+=' · minimum '+p.minimum_quoted_decimal.toFixed(2)+' quoted decimal';
  else if(p.threshold_basis==='joint')range+=' · 2.00 odds target'+(p.quoted_combined_decimal!=null?' not reached':', unverified');
@@ -126,6 +127,7 @@ function renderResults(){
 function parlays(){
  add(heading('Daily parlays','Targets 2.00+ decimal odds using 2–4 distinct fixtures when verified prices support it. Unpriced forecasts remain visible.'),warning()||el('span',{}),el('div',{class:'panels'},defaultParlays().map(parlayCard)),el('p',{class:'footnote'},'New risk tiers apply to the entire multi-leg model estimate, with a separate minimum per leg and held-out evidence. Archived tickets retain their original per-leg tiers. A combined estimate is not an empirically established win rate. Prices are displayed only if returned explicitly by the provider. Up to three distinct tickets per risk tier, with no fixture reused within the standard series. A 2.00 decimal requires more than a 50% win rate for profit at equal stakes, before any costs. More tickets do not ensure profit; series can overlap. Previously issued tickets remain visible and archived; unquoted forecasts do not prove the odds target.'));
  add(el('p',{class:'footnote'},el('a',{href:'data/coverage-policy-replay.json',target:'_blank',rel:'noopener noreferrer'},'Compare original, rejected and revised thresholds on historical results.'),el('span',{},' · '),el('a',{href:'data/championship-cold-replay.json',target:'_blank',rel:'noopener noreferrer'},'Championship limited-history validation')));
+ add(section('Corner combo mega parlay','#corners','View corner combinations'),el('div',{class:'panels'},(D.corner_parlays||[]).map(parlayCard)));
  add(section('Recent parlay history','#archive','Full archive'));
  if(D.history_parlays.length)add(el('div',{class:'coverage-list'},D.history_parlays.map(p=>el('div',{class:'card inline'},el('div',{},el('strong',{},p.label+' · '+date(p.date)),el('p',{class:'small'},p.legs.length+' legs · '+fmt(p.joint_estimate)+' combined estimate')),badge(p.status,p.status==='lost'?'lost':p.status==='won'?'':'warn')))));
  else add(empty('No archived parlays','Qualifying selections are frozen once published; a known losing leg settles a lost ticket.','∷'));
@@ -229,6 +231,7 @@ function marketExplorer(m){
   const families=[['half','Half-time'],['second_half','Second half'],['htft','Half-time / full-time'],['corners','Corners',9.5],['shots','Shots',23.5],['target','Shots on target',7.5],['yellow','Yellow cards',4.5],['red','Red cards',0.5],['fouls','Fouls',23.5],['offsides','Offsides',2.5]];
   const unavailable=[];
   for(const [k,label,reference] of families){const ms=extra.filter(x=>x.stat_kind===k);if(ms.length)group(label,ms,true,reference!==undefined?{reference,filter:x=>x.id.includes('_total_')}:{filter:x=>x.id.endsWith('_result')});else unavailable.push(label);}
+  const cornerCombos=starts(extra,'stat_corners_combo_');if(cornerCombos.length)group('Corner combinations',cornerCombos,true,{affirmative:true});
   const props=extra.filter(x=>x.player_kind);
   for(const [k,label] of [['goal','Player to score'],['assist','Player to assist'],['goal_or_assist','Player to score or assist'],['target','Player shots on target'],['target_2','Player 2+ shots on target']]){
    const ms=props.filter(x=>x.player_kind===k);if(ms.length)group(label,ms,true,{affirmative:true});else unavailable.push(label);
@@ -304,6 +307,14 @@ function combinations(){
  }
  for(const x of [group,mode,all,q])x.addEventListener(x===q?'input':'change',show);show();
 }
+function corners(){
+ add(heading('Corner combo mega parlay','Research forecasts based on actual historical corner pairs, not inferred from goals.'),warning()||el('span',{}));
+ const cards=D.corner_parlays||[];
+ add(el('div',{class:'panels'},cards.length?cards.map(parlayCard):empty('Awaiting corner research','The next verified pipeline run will evaluate five to eight unique fixtures.')));
+ add(el('p',{class:'footnote'},'Each combination is calculated jointly from historical corner counts. Across fixtures the product is an independence estimate, not a proven ticket win rate. Corner combination bookmaker odds are unavailable. This high-risk research ticket is kept separate from standard parlays. Missing official corner counts keep legs pending.'));
+ const candidates=(D.matches||[]).flatMap(m=>{const ms=(m.expanded_markets||[]).filter(x=>x.id.startsWith('stat_corners_combo_'));const f=MatchFavorites.favorite(ms,{affirmative:true});return f?[{m,f}]:[]});
+ add(section('Favourite corner combination per match'),candidates.length?el('div',{class:'matchlist'},candidates.map(({m,f})=>el('button',{class:'match',type:'button',on:{click:()=>showMatch(m)}},el('div',{class:'matchtime'},clock(m.start),el('small',{},m.league_name)),el('div',{class:'teams'},m.home+' vs '+m.away),el('div',{},f.market.label,el('small',{},fmt(f.outcome.p)))))):empty('No corner combinations recorded','Only pre-kickoff forecasts with sufficient recent corner data are shown.'));
+}
 function builders(){
  add(heading('Bet-builder parlays','Football same-match combinations calculated together, not as independent picks.'),warning()||el('span',{}));
  const cards=D.builder_parlays||[];
@@ -352,10 +363,10 @@ async function archive(){
 function render(){
  if(!D)return;
  let tab=location.hash.slice(1)||'overview';
- if(!['overview','matches','parlays','builders','combinations','archive','performance','sources'].includes(tab))tab='overview';
+ if(!['overview','matches','parlays','builders','combinations','corners','archive','performance','sources'].includes(tab))tab='overview';
  document.querySelectorAll('nav a').forEach(a=>{a.classList.toggle('active',a.dataset.tab===tab);if(a.dataset.tab===tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
  main.replaceChildren();
- ({overview,matches,parlays,builders,combinations,archive,performance,sources})[tab]();
+ ({overview,matches,parlays,builders,combinations,corners,archive,performance,sources})[tab]();
 }
 function updateVisibleScores(changed){
  if(!D||!changed.size)return;

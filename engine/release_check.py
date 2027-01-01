@@ -5,7 +5,7 @@ from .identity import moment
 from .model import actual
 from .builder import matches
 from .archive import load
-from . import expanded,tickets as ticket_policy
+from . import expanded,tickets as ticket_policy,corner_tickets
 
 def probabilities(row):
     return {m['id']:tuple((o['id'],o['p']) for o in m['outcomes']) for m in row['markets']}
@@ -73,12 +73,19 @@ def errors(ledger,tickets,dashboard,previous=None):
             leg_results=[];void=False
             for l in t['legs']:
                 r=ledger[l['event_key']];require(moment(t['generated_at'])<moment(r['start']),key+': late ticket')
-                choices=(r.get('builder') or {}).get('combinations',[]) if l['market_id']=='builder' else next(m['outcomes'] for m in r['markets'] if m['id']==l['market_id'])
+                extra=next((m for m in r.get('expanded_markets',[]) if m['id']==l['market_id']),None)
+                if t.get('kind')==corner_tickets.KIND:
+                    require(l['market_id'] in expanded.CORNER_COMBOS and extra is not None and l['outcome_id']=='yes',key+': invalid corner leg')
+                    require(corner_tickets.MIN_LEGS<=len(ids)<=corner_tickets.MAX_LEGS and t.get('quoted_combined_decimal') is None and t.get('research_only') is True,key+': invalid corner ticket')
+                    if extra:require(moment(extra['forecast_at'])<=moment(t['generated_at']),key+': corner forecast after ticket')
+                choices=(r.get('builder') or {}).get('combinations',[]) if l['market_id']=='builder' else extra['outcomes'] if extra else next(m['outcomes'] for m in r['markets'] if m['id']==l['market_id'])
                 o=next(c for c in choices if c['id']==l['outcome_id']);require(abs(o['p']-l['p'])<.00001,key+': selection probability changed')
                 void=void or bool(r.get('superseded_by') or (r.get('inactive') and not r.get('settled')))
                 if r.get('settled'):
                     h,a=r['settled']['home'],r['settled']['away']
                     if l['market_id']=='builder':leg_results.append(matches(o['components'],h,a))
+                    elif extra:
+                        if extra.get('actual') is not None:leg_results.append(extra['actual']==l['outcome_id'])
                     else:leg_results.append(actual(next(m for m in r['markets'] if m['id']==l['market_id']),h,a)==l['outcome_id'])
             if t.get('status')!='void':
                 expected='void' if void else 'lost' if False in leg_results else 'won' if len(leg_results)==len(ids) else 'pending'
