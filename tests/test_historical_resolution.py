@@ -6,7 +6,8 @@ class Resolution(unittest.TestCase):
     def test_colchester_prior_divisions(self):
         e=self.fixture('Colchester United','Rotherham United')
         out=d.supplement(e,[],d.load(),e['start'])
-        self.assertGreaterEqual(len(out['h2h']),5)
+        self.assertEqual(len(out['h2h']),5)
+        self.assertGreaterEqual(len(out['h2h_all']),25)
         self.assertEqual(out['h2h'][-1]['date'],'2014-03-04')
         self.assertTrue(all(x['date']<'2027-01-01' for x in out['h2h_all']))
         self.assertIn('2003-09-23',[x['date'] for x in out['h2h_all']])

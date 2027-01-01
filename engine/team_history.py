@@ -75,7 +75,7 @@ def jobs_for(matches,now):
         if not category:continue
         for side in ('home','away'):
             lack=len(d.get(side+'_form',[]))<5
-            if not lack and (not no_h2h or side=='away'):continue
+            if not lack and (not no_h2h or (side=='away' and len(d.get('h2h',[]))>=2)):continue
             ident=str(m.get(side+'_id',''))
             if not ident.isdigit():continue
             provider='espn';code='all' if league=='espn:all' else league
@@ -85,12 +85,12 @@ def jobs_for(matches,now):
                 provider='nhl'
             elif m['league']!=league or not str(m.get('source','')).startswith('ESPN'):continue
             # Explicitly fetch both season conventions; exact timestamps are checked later.
-            seasons=['now']+[str(y) for y in range(now.year,now.year-(10 if not d.get('h2h') else 4),-1)]
+            seasons=['now']+[str(y) for y in range(now.year,now.year-(10 if no_h2h else 4),-1)]
             if provider=='nhl':
                 seasons=['now']+[f'{y}{y+1}' for y in range(now.year-1,now.year-5,-1)]
             for i,season in enumerate(seasons):
                 if not lack and i==0 and len(d.get('h2h',[]))>0:continue
-                priority=(0 if lack else 1 if not d.get('h2h') else 2,i,0 if side=='home' else 1)
+                priority=(0 if lack else 1 if not d.get('h2h') else 2,len(d.get('h2h',[])),i,0 if side=='home' else 1)
                 job=(provider,category,code,ident,season)
                 jobs[job]=min(priority,jobs.get(job,priority))
     return sorted(jobs,key=lambda j:(jobs[j],j))
@@ -113,7 +113,7 @@ def collect(matches,now,limit=60):
             return 0,str(exc)[:120]
     with ThreadPoolExecutor(max_workers=4) as pool:results=list(pool.map(fetch,todo))
     unique,integrity=load()
-    return unique,{'attempted':len(todo),'successful':sum(e is None for _,e in results),'failed':sum(e is not None for _,e in results),'rows':len(unique),'cache_shards':len(list(CACHE.glob('*.json.gz'))),'errors':[e for _,e in results if e][:10],**integrity}
+    return unique,{'version':2,'attempted':len(todo),'successful':sum(e is None for _,e in results),'failed':sum(e is not None for _,e in results),'rows':len(unique),'cache_shards':len(list(CACHE.glob('*.json.gz'))),'errors':[e for _,e in results if e][:10],**integrity}
 
 def load():
     rows=[]

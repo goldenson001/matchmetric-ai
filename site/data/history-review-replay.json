@@ -1,0 +1,25 @@
+{
+  "development": "2024-25",
+  "holdout": "2025-26",
+  "eligible_matches": 512,
+  "baseline": {
+    "tickets": 216,
+    "wins": 120,
+    "accuracy": 0.5556,
+    "mean_probability": 0.5869
+  },
+  "reviewed": {
+    "tickets": 196,
+    "wins": 108,
+    "accuracy": 0.551,
+    "mean_probability": 0.5858
+  },
+  "baseline_candidates": 3938,
+  "review_candidates": 3619,
+  "archive_hashes": {
+    "2023-24-2.json.gz": "927ec9185ebd80da1a87b2a8bd111799e9296ab1f04a365ca279bbbe63f5be06",
+    "2024-25-2.json.gz": "e447ec3ef5033f2cd6a0edecafe5afe2da0b39be556dd0ec62b7295a0d57e44c",
+    "2025-26-2.json.gz": "30d0cafc6177000904b736e1bec29aca3115931c586ba84fdd000aa734cf9e56"
+  },
+  "method": "Fixed balanced model; separate development-season market bins; time-ordered rolling histories with two calendar-day purge. Championship only. No odds or ROI. Exploratory, not proof of superior accuracy."
+}
